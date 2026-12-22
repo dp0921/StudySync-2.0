@@ -523,6 +523,33 @@ test('6b. move-stroke and delete-stroke persist across reconnects', async () => 
   assert.equal(movedStroke.x0, 145);
   assert.equal(movedStroke.y0, 80);
 
+  const resized = await emitAck(clientA, 'update-stroke', {
+    roomId,
+    strokeId: 'move-box-1',
+    strokes: [{
+      x0: 145, y0: 80, x1: 345, y1: 240,
+      color: '#2866df', size: 2, type: 'rect'
+    }]
+  });
+  assert.equal(resized.ok, true);
+  assert.equal(resized.changed, true);
+  const resizedStroke = resized.strokes.find((s) => s.strokeId === 'move-box-1');
+  assert.equal(resizedStroke.x1, 345);
+  assert.equal(resizedStroke.y1, 240);
+
+  await emitAck(clientA, 'drawing', {
+    roomId, x0: 50, y0: 50, x1: 180, y1: 90,
+    color: '#2866df', size: 24, fontWeight: '700', fontStyle: 'italic', align: 'center',
+    text: 'Line 1\nLine 2', strokeId: 'figma-txt-1', type: 'text'
+  });
+  await emitAck(clientA, 'stroke-end', { roomId, strokeId: 'figma-txt-1' });
+  const wbAfterText = await emitAck(clientA, 'get-whiteboard-state', roomId);
+  const savedTxt = wbAfterText.strokes.find((s) => s.strokeId === 'figma-txt-1');
+  assert.equal(savedTxt.text, 'Line 1\nLine 2');
+  assert.equal(savedTxt.fontWeight, '700');
+  assert.equal(savedTxt.fontStyle, 'italic');
+  assert.equal(savedTxt.align, 'center');
+
   const deleted = await emitAck(clientA, 'delete-stroke', {
     roomId, strokeId: 'move-box-1'
   });

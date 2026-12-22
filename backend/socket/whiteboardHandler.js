@@ -16,6 +16,7 @@ const {
   appendWhiteboardStrokes,
   undoWhiteboardStroke,
   moveWhiteboardStrokeGroup,
+  updateWhiteboardStrokeGroup,
   deleteWhiteboardStrokeGroup,
   clearWhiteboard,
   PersistenceUnavailableError
@@ -303,6 +304,48 @@ function whiteboardHandler(io, socket) {
       const message = err instanceof PersistenceUnavailableError
         ? err.message
         : 'Failed to move item';
+      socket.emit('whiteboard-error', { roomId: rawRoomId, message });
+      ack?.({ ok: false, error: message });
+    }
+  });
+
+  socket.on('update-stroke', async (payload, ack) => {
+    if (!consumeSocketRateLimit(socket, 'boardOps')) {
+      ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
+      return;
+    }
+
+    const rawRoomId = payload?.roomId;
+    try {
+      const check = await requireJoinedRoomMember(socket, rawRoomId);
+      if (!check.ok) {
+        socket.emit('whiteboard-error', { roomId: check.roomId, message: check.error });
+        ack?.({ ok: false, error: check.error });
+        return;
+      }
+
+      await enqueueRoomOp(check.roomId, async () => {
+        await flushPendingInternal(check.roomId);
+        const res = await updateWhiteboardStrokeGroup({
+          roomId: check.roomId,
+          strokeId: payload?.strokeId,
+          strokes: payload?.strokes
+        });
+        if (!res.ok) {
+          if (res.notFound) roomExpiryCache.delete(check.roomId);
+          socket.emit('whiteboard-error', { roomId: check.roomId, message: res.error });
+          ack?.(res);
+          return;
+        }
+        if (res.changed) {
+          socket.to(check.roomId).emit('whiteboard-state', res.strokes);
+        }
+        ack?.({ ok: true, changed: res.changed, strokes: res.strokes, version: res.version });
+      });
+    } catch (err) {
+      const message = err instanceof PersistenceUnavailableError
+        ? err.message
+        : 'Failed to update item';
       socket.emit('whiteboard-error', { roomId: rawRoomId, message });
       ack?.({ ok: false, error: message });
     }

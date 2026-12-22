@@ -148,7 +148,16 @@ function sanitizeStroke(raw) {
     stroke.strokeId = raw.strokeId.trim().slice(0, 128);
   }
   if (typeof raw.text === 'string') {
-    stroke.text = raw.text.slice(0, 120);
+    stroke.text = raw.text.slice(0, 1000);
+  }
+  if (raw.fontWeight === '400' || raw.fontWeight === '500' || raw.fontWeight === '600' || raw.fontWeight === '700') {
+    stroke.fontWeight = raw.fontWeight;
+  }
+  if (raw.fontStyle === 'normal' || raw.fontStyle === 'italic') {
+    stroke.fontStyle = raw.fontStyle;
+  }
+  if (raw.align === 'left' || raw.align === 'center' || raw.align === 'right') {
+    stroke.align = raw.align;
   }
   return stroke;
 }
@@ -589,6 +598,77 @@ async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy }) {
   };
 }
 
+async function updateWhiteboardStrokeGroup({ roomId, strokeId, strokes }) {
+  ensurePersistenceAvailable();
+  const id = normalizeRoomId(roomId);
+  const sid = typeof strokeId === 'string' ? strokeId.trim().slice(0, 128) : '';
+  const sanitized = (Array.isArray(strokes) ? strokes : [])
+    .map((raw) => sanitizeStroke({ ...raw, strokeId: sid }))
+    .filter(Boolean);
+
+  if (!sid || sanitized.length === 0) {
+    return { ok: false, error: 'Invalid update payload' };
+  }
+
+  const replaceInList = (existing) => {
+    const firstIdx = existing.findIndex((s) => s.strokeId === sid);
+    if (firstIdx === -1) return { changed: false, next: existing };
+    const without = existing.filter((s) => s.strokeId !== sid);
+    const next = [
+      ...without.slice(0, firstIdx),
+      ...sanitized,
+      ...without.slice(firstIdx)
+    ];
+    return { changed: true, next };
+  };
+
+  if (getStorageMode() === 'mongodb') {
+    const room = await Room.findOne(activeRoomFilter(id))
+      .select('whiteboardStrokes whiteboardVersion')
+      .lean();
+    if (!room) {
+      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    }
+    const { changed, next } = replaceInList(room.whiteboardStrokes || []);
+    if (!changed) {
+      return { ok: true, changed: false, strokes: room.whiteboardStrokes || [], version: room.whiteboardVersion || 0 };
+    }
+    const updated = await Room.findOneAndUpdate(
+      activeRoomFilter(id),
+      {
+        $set: { whiteboardStrokes: next },
+        $inc: { whiteboardVersion: 1 }
+      },
+      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+    ).lean();
+    if (!updated) {
+      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    }
+    return {
+      ok: true,
+      changed: true,
+      strokes: updated.whiteboardStrokes || [],
+      version: updated.whiteboardVersion || 0
+    };
+  }
+
+  const room = getActiveMemRoom(id);
+  if (!room) {
+    return { ok: false, notFound: true, error: 'Room not found or expired' };
+  }
+  const { changed, next } = replaceInList(room.whiteboardStrokes || []);
+  if (changed) {
+    room.whiteboardStrokes = next;
+    room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
+  }
+  return {
+    ok: true,
+    changed,
+    strokes: room.whiteboardStrokes,
+    version: room.whiteboardVersion || 0
+  };
+}
+
 async function deleteWhiteboardStrokeGroup({ roomId, strokeId }) {
   ensurePersistenceAvailable();
   const id = normalizeRoomId(roomId);
@@ -725,6 +805,7 @@ module.exports = {
   appendWhiteboardStrokes,
   undoWhiteboardStroke,
   moveWhiteboardStrokeGroup,
+  updateWhiteboardStrokeGroup,
   deleteWhiteboardStrokeGroup,
   clearWhiteboard,
   getChatHistory,

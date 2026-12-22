@@ -15,9 +15,12 @@ const strokeSchema = new mongoose.Schema(
     y0:       { type: Number, required: true },
     x1:       { type: Number, required: true },
     y1:       { type: Number, required: true },
-    color:    { type: String, default: '#000000' },
-    size:     { type: Number, default: 3 },
-    text:     { type: String }
+    color:      { type: String, default: '#000000' },
+    size:       { type: Number, default: 3 },
+    text:       { type: String },
+    fontWeight: { type: String },
+    fontStyle:  { type: String },
+    align:      { type: String }
   },
   { _id: true }
 );

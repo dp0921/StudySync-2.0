@@ -1,6 +1,7 @@
 /**
  * StudySync — canvasHitTest.js
- * Geometry helpers for interactive canvas selection, hover highlight, and drag-moving.
+ * Geometry helpers for interactive canvas selection, hover highlight,
+ * drag-moving, and 8-handle shape/stroke resizing.
  */
 
 function distToSegment(px, py, x0, y0, x1, y1) {
@@ -17,8 +18,8 @@ export function getStrokeBounds(stroke) {
   if (stroke.type === 'text') {
     const minX = Math.min(stroke.x0, stroke.x1);
     const maxX = Math.max(stroke.x0, stroke.x1, stroke.x0 + 40);
-    const minY = Math.min(stroke.y0, stroke.y1) - 4;
-    const maxY = Math.max(stroke.y0, stroke.y1) + 6;
+    const minY = Math.min(stroke.y0, stroke.y1);
+    const maxY = Math.max(stroke.y0, stroke.y1, minY + 22);
     return { minX, minY, maxX, maxY };
   }
   if (typeof stroke.type === 'string' && stroke.type.startsWith('card-')) {
@@ -57,6 +58,95 @@ export function getGroupBounds(strokes, strokeId) {
 
   if (!found) return null;
   return { minX, minY, maxX, maxY };
+}
+
+export function getSelectionHandles(bounds, scale = 1) {
+  if (!bounds) return [];
+  const pad = 8 / Math.max(scale, 0.25);
+  const x = bounds.minX - pad;
+  const y = bounds.minY - pad;
+  const r = bounds.maxX + pad;
+  const b = bounds.maxY + pad;
+  const mx = (x + r) / 2;
+  const my = (y + b) / 2;
+
+  return [
+    { id: 'nw', x, y, cursor: 'nwse-resize' },
+    { id: 'n', x: mx, y, cursor: 'ns-resize' },
+    { id: 'ne', x: r, y, cursor: 'nesw-resize' },
+    { id: 'e', x: r, y: my, cursor: 'ew-resize' },
+    { id: 'se', x: r, y: b, cursor: 'nwse-resize' },
+    { id: 's', x: mx, y: b, cursor: 'ns-resize' },
+    { id: 'sw', x, y: b, cursor: 'nesw-resize' },
+    { id: 'w', x, y: my, cursor: 'ew-resize' }
+  ];
+}
+
+export function hitTestHandle(bounds, px, py, scale = 1) {
+  const handles = getSelectionHandles(bounds, scale);
+  const tol = 10 / Math.max(scale, 0.25);
+  for (const h of handles) {
+    if (Math.abs(px - h.x) <= tol && Math.abs(py - h.y) <= tol) {
+      return h;
+    }
+  }
+  return null;
+}
+
+export function resizeGroupStrokes(origStrokes, origBounds, handleId, dx, dy, keepAspect = false) {
+  if (!origBounds || !origStrokes.length) return origStrokes;
+  const minSize = 14;
+  let { minX, minY, maxX, maxY } = origBounds;
+  const origW = Math.max(1, maxX - minX);
+  const origH = Math.max(1, maxY - minY);
+
+  if (handleId.includes('w')) minX = Math.min(maxX - minSize, minX + dx);
+  if (handleId.includes('e')) maxX = Math.max(minX + minSize, maxX + dx);
+  if (handleId.includes('n')) minY = Math.min(maxY - minSize, minY + dy);
+  if (handleId.includes('s')) maxY = Math.max(minY + minSize, maxY + dy);
+
+  if (keepAspect && handleId.length === 2) {
+    const aspect = origW / origH;
+    const nextW = maxX - minX;
+    const nextH = maxY - minY;
+    if (nextW / nextH > aspect) {
+      const targetW = Math.max(minSize, nextH * aspect);
+      if (handleId.includes('w')) minX = maxX - targetW;
+      else maxX = minX + targetW;
+    } else {
+      const targetH = Math.max(minSize, nextW / aspect);
+      if (handleId.includes('n')) minY = maxY - targetH;
+      else maxY = minY + targetH;
+    }
+  }
+
+  const nextW = Math.max(minSize, maxX - minX);
+  const nextH = Math.max(minSize, maxY - minY);
+
+  const mapX = (x) =>
+    origBounds.maxX - origBounds.minX > 0.5
+      ? minX + ((x - origBounds.minX) / origW) * nextW
+      : minX;
+  const mapY = (y) =>
+    origBounds.maxY - origBounds.minY > 0.5
+      ? minY + ((y - origBounds.minY) / origH) * nextH
+      : minY;
+
+  return origStrokes.map((s) => {
+    const next = {
+      ...s,
+      x0: mapX(s.x0),
+      y0: mapY(s.y0),
+      x1: mapX(s.x1),
+      y1: mapY(s.y1)
+    };
+    if (s.type === 'text') {
+      const baseFont = s.size >= 10 ? s.size : 18;
+      const scaleRatio = nextH / origH;
+      next.size = Math.max(10, Math.min(96, Math.round(baseFont * scaleRatio)));
+    }
+    return next;
+  });
 }
 
 function hitTestSingleStroke(s, px, py, tol) {
@@ -100,7 +190,6 @@ function hitTestSingleStroke(s, px, py, tol) {
     );
   }
 
-  // pen or arrow
   return distToSegment(px, py, s.x0, s.y0, s.x1, s.y1) <= pad;
 }
 
