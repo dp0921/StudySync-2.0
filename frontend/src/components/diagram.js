@@ -1,4 +1,4 @@
-// Templates and Diagram-as-Code use the same world coordinates and undo group as hand-drawn marks.
+// Legacy card renderer preserved for any existing stored card-* strokes.
 const icons = {
   client: 'M3 3h18v14H3z M8 21h8 M12 17v4 M3 7h18',
   gateway: 'M3 7h17l-4-4 M21 17H4l4 4 M16 11l4-4 M8 13l-4 4',
@@ -36,37 +36,4 @@ export function drawCard(ctx, { x0, y0, color, type, text }, isDark = false) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.8;
   ctx.stroke(new Path2D(icons[type.slice(5)] || icons.service));
-}
-
-export function architecture() {
-  const card = (kind, text, color, x, y) => ({
-    type: 'card-' + kind,
-    text,
-    color,
-    size: 2,
-    x0: x,
-    y0: y,
-    x1: x + 194,
-    y1: y + 66
-  });
-  const arrow = (x0, y0, x1, y1) => ({
-    type: 'arrow',
-    x0,
-    y0,
-    x1,
-    y1,
-    size: 2,
-    color: '#878787'
-  });
-  return [
-    arrow(240, 66, 240, 127),
-    arrow(240, 196, 240, 257),
-    arrow(240, 326, 97, 412),
-    arrow(240, 326, 383, 412),
-    card('client', 'Web client', '#2866df', 143, 0),
-    card('gateway', 'API gateway', '#7a5af8', 143, 130),
-    card('service', 'Core service', '#c14d93', 143, 260),
-    card('cache', 'Redis', '#cf741a', 0, 416),
-    card('database', 'MongoDB', '#1a8a5b', 286, 416)
-  ];
 }

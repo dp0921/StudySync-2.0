@@ -448,71 +448,37 @@
   color: var(--text-secondary);
 }
 
-.diagram-flow {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding-top: 12px;
+.preview-canvas--blank {
+  overflow: hidden;
 }
 
-.diag-node {
-  min-width: 160px;
-  padding: 8px 14px;
-  border-radius: 9px;
+.preview-canvas__glow {
+  position: absolute;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 169, 229, 0.18), rgba(40, 102, 223, 0.08) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.preview-canvas__note {
+  position: relative;
+  z-index: 1;
+  max-width: 290px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
   background: var(--bg-primary);
-  border: 1.5px solid var(--border);
   box-shadow: var(--shadow-sm);
+  text-align: center;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.diag-node__tag {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
-.diag-node strong {
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.diag-node--blue { border-color: var(--accent); }
-.diag-node--blue .diag-node__tag { color: var(--accent); }
-
-.diag-node--violet { border-color: var(--pill-violet); }
-.diag-node--violet .diag-node__tag { color: var(--pill-violet); }
-
-.diag-node--amber { border-color: var(--pill-amber); }
-.diag-node--amber .diag-node__tag { color: var(--pill-amber); }
-
-.diag-node--emerald { border-color: var(--pill-emerald); }
-.diag-node--emerald .diag-node__tag { color: var(--pill-emerald); }
-
-.diag-arrow {
-  font-family: var(--font-mono);
-  font-size: 14px;
-  color: var(--text-tertiary);
-  line-height: 1;
-}
-
-.diag-branches {
-  display: flex;
-  gap: 16px;
-}
-
-.diag-branch {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: 6px;
 }
 
-.diag-branch .diag-node {
-  min-width: 124px;
+.preview-canvas__note p {
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 /* ── Hairline Architectural Grid ── */

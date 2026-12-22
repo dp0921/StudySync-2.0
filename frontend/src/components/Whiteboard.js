@@ -1,10 +1,11 @@
 /**
  * StudySync — Whiteboard.js
- * Eraser-style infinite dot-grid canvas with Diagram-as-Code, pan/zoom,
- * stroke undo, flowchart shapes, text tool, and durable server persistence.
+ * Infinite, moveable, interactive canvas with glowing hover feedback,
+ * select/drag/delete objects, pan/zoom (trackpad + Space + Hand), and durable persistence.
  */
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
+  MousePointer2,
   Hand,
   Pencil,
   Eraser,
@@ -17,16 +18,13 @@ import {
   Trash2,
   Download,
   Maximize,
-  Workflow,
+  Crosshair,
   Check,
-  SlidersHorizontal,
-  Code2,
-  X,
-  Play
+  SlidersHorizontal
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import { architecture, drawCard } from './diagram';
-import { DIAGRAM_TEMPLATES, buildDiagramMarks, parseDiagramCode } from '../utils/diagramCode';
+import { drawCard } from './diagram';
+import { hitTestStrokes, getGroupBounds } from '../utils/canvasHitTest';
 import './Whiteboard.css';
 
 const PRESET_COLORS = [
@@ -34,22 +32,30 @@ const PRESET_COLORS = [
 ];
 
 const SHAPE_TOOLS = ['rect', 'circle', 'diamond', 'arrow'];
-const MIN_ZOOM = 0.1;
-const MAX_ZOOM = 5;
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 8;
 const ZOOM_STEP = 0.1;
 
 export default function Whiteboard({ socket, roomId, userName, isJoined = true }) {
   const { isDark } = useTheme();
 
-  const [empty, setEmpty]         = useState(true);
-  const [label, setLabel]         = useState(null);
-  const [palette, setPalette]     = useState(false);
-  const [codeOpen, setCodeOpen]   = useState(false);
-  const [diagramText, setDiagramText] = useState(DIAGRAM_TEMPLATES[0].code);
-  const [wbError, setWbError]     = useState('');
+  const [empty, setEmpty]                 = useState(true);
+  const [label, setLabel]                 = useState(null);
+  const [palette, setPalette]             = useState(false);
+  const [wbError, setWbError]             = useState('');
+  const [spaceDown, setSpaceDown]         = useState(false);
+  const [hoveredStrokeId, setHoveredStrokeId]   = useState(null);
+  const [selectedStrokeId, setSelectedStrokeId] = useState(null);
+  const [isDraggingItem, setIsDraggingItem]     = useState(false);
+  const [isPanning, setIsPanning]               = useState(false);
 
+  const wbRef              = useRef(null);
   const canvasRef          = useRef(null);
   const drawing            = useRef(false);
+  const panOverride        = useRef(false);
+  const draggingSelection  = useRef(false);
+  const dragOrigin         = useRef({ x: 0, y: 0 });
+  const dragTotalDelta     = useRef({ x: 0, y: 0 });
   const hasStrokeSegments  = useRef(false);
   const lastPos            = useRef({ x: 0, y: 0 });
   const allStrokes         = useRef([]);
@@ -62,12 +68,14 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
   const [scale, setScale]               = useState(1);
   const [currentShape, setCurrentShape] = useState(null);
 
-  const panRef          = useRef(pan);
-  const scaleRef        = useRef(scale);
-  const currentShapeRef = useRef(currentShape);
-  const colorRef        = useRef(color);
-  const brushSizeRef    = useRef(brushSize);
-  const isDarkRef       = useRef(isDark);
+  const panRef           = useRef(pan);
+  const scaleRef         = useRef(scale);
+  const currentShapeRef  = useRef(currentShape);
+  const colorRef         = useRef(color);
+  const brushSizeRef     = useRef(brushSize);
+  const isDarkRef        = useRef(isDark);
+  const hoveredRef       = useRef(hoveredStrokeId);
+  const selectedRef      = useRef(selectedStrokeId);
 
   panRef.current          = pan;
   scaleRef.current        = scale;
@@ -75,6 +83,8 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
   colorRef.current        = color;
   brushSizeRef.current    = brushSize;
   isDarkRef.current       = isDark;
+  hoveredRef.current      = hoveredStrokeId;
+  selectedRef.current     = selectedStrokeId;
 
   const drawSingleStroke = useCallback((ctx, s) => {
     ctx.save();
@@ -85,7 +95,6 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
       ctx.fillStyle = 'rgba(0,0,0,1)';
     } else {
       ctx.globalCompositeOperation = 'source-over';
-      // Ensure dark ink adapts cleanly on dark canvas
       const strokeColor =
         isDarkRef.current && (s.color === '#242424' || s.color === '#25273e' || s.color === '#000000')
           ? '#f1f1f1'
@@ -149,27 +158,109 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     ctx.restore();
   }, []);
 
-  const redrawAll = useCallback((strokes, currentPan, currentScale, activeShape) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
+  const drawOriginAxes = useCallback((ctx, width, height, currentPan, currentScale) => {
+    const ox = currentPan.x;
+    const oy = currentPan.y;
     ctx.save();
-    ctx.translate(currentPan.x, currentPan.y);
-    ctx.scale(currentScale, currentScale);
-
-    strokes.forEach((s) => drawSingleStroke(ctx, s));
-
-    if (activeShape) {
-      drawSingleStroke(ctx, {
-        ...activeShape,
-        color: colorRef.current,
-        size: brushSizeRef.current
-      });
+    ctx.strokeStyle = isDarkRef.current ? 'rgba(255,255,255,0.06)' : 'rgba(23,23,23,0.06)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 6]);
+    if (ox >= -2 && ox <= width + 2) {
+      ctx.beginPath();
+      ctx.moveTo(ox, 0);
+      ctx.lineTo(ox, height);
+      ctx.stroke();
+    }
+    if (oy >= -2 && oy <= height + 2) {
+      ctx.beginPath();
+      ctx.moveTo(0, oy);
+      ctx.lineTo(width, oy);
+      ctx.stroke();
     }
     ctx.restore();
-  }, [drawSingleStroke]);
+  }, []);
+
+  const drawSelectionOverlay = useCallback((ctx, strokes, currentScale) => {
+    const pad = 8 / Math.max(currentScale, 0.25);
+
+    if (hoveredRef.current && hoveredRef.current !== selectedRef.current) {
+      const hb = getGroupBounds(strokes, hoveredRef.current);
+      if (hb) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0, 169, 229, 0.7)';
+        ctx.lineWidth = 1.5 / currentScale;
+        ctx.shadowColor = 'rgba(0, 169, 229, 0.45)';
+        ctx.shadowBlur = 10;
+        ctx.strokeRect(
+          hb.minX - pad,
+          hb.minY - pad,
+          hb.maxX - hb.minX + pad * 2,
+          hb.maxY - hb.minY + pad * 2
+        );
+        ctx.restore();
+      }
+    }
+
+    if (selectedRef.current) {
+      const sb = getGroupBounds(strokes, selectedRef.current);
+      if (sb) {
+        const x = sb.minX - pad;
+        const y = sb.minY - pad;
+        const w = sb.maxX - sb.minX + pad * 2;
+        const h = sb.maxY - sb.minY + pad * 2;
+        ctx.save();
+        ctx.strokeStyle = '#2866df';
+        ctx.lineWidth = 1.75 / currentScale;
+        ctx.setLineDash([5 / currentScale, 4 / currentScale]);
+        ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
+
+        const handleSize = 7 / currentScale;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#2866df';
+        ctx.lineWidth = 1.5 / currentScale;
+        for (const [hx, hy] of [
+          [x, y],
+          [x + w, y],
+          [x, y + h],
+          [x + w, y + h]
+        ]) {
+          ctx.fillRect(hx - handleSize / 2, hy - handleSize / 2, handleSize, handleSize);
+          ctx.strokeRect(hx - handleSize / 2, hy - handleSize / 2, handleSize, handleSize);
+        }
+        ctx.restore();
+      }
+    }
+  }, []);
+
+  const redrawAll = useCallback(
+    (strokes, currentPan, currentScale, activeShape) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      drawOriginAxes(ctx, canvas.width, canvas.height, currentPan, currentScale);
+
+      ctx.save();
+      ctx.translate(currentPan.x, currentPan.y);
+      ctx.scale(currentScale, currentScale);
+
+      strokes.forEach((s) => drawSingleStroke(ctx, s));
+
+      if (activeShape) {
+        drawSingleStroke(ctx, {
+          ...activeShape,
+          color: colorRef.current,
+          size: brushSizeRef.current
+        });
+      }
+
+      drawSelectionOverlay(ctx, strokes, currentScale);
+      ctx.restore();
+    },
+    [drawOriginAxes, drawSingleStroke, drawSelectionOverlay]
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -188,8 +279,9 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
 
   useEffect(() => {
     redrawAll(allStrokes.current, pan, scale, currentShape);
-  }, [pan, scale, currentShape, color, brushSize, isDark, redrawAll]);
+  }, [pan, scale, currentShape, color, brushSize, isDark, hoveredStrokeId, selectedStrokeId, redrawAll]);
 
+  // ── Socket events ─────────────────────────────────────────────
   useEffect(() => {
     if (!socket) return;
 
@@ -198,28 +290,25 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
       setEmpty(!list.length);
       setWbError('');
       allStrokes.current = list;
+      if (selectedRef.current && !list.some((s) => s.strokeId === selectedRef.current)) {
+        setSelectedStrokeId(null);
+      }
       redrawAll(list, panRef.current, scaleRef.current, currentShapeRef.current);
     };
 
     const onDrawUpdate = (stroke) => {
       setEmpty(false);
       allStrokes.current.push(stroke);
-      const ctx = canvasRef.current?.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.translate(panRef.current.x, panRef.current.y);
-        ctx.scale(scaleRef.current, scaleRef.current);
-        drawSingleStroke(ctx, stroke);
-        ctx.restore();
-      }
+      redrawAll(allStrokes.current, panRef.current, scaleRef.current, currentShapeRef.current);
     };
 
     const onCleared = () => {
       setEmpty(true);
       setWbError('');
+      setSelectedStrokeId(null);
+      setHoveredStrokeId(null);
       allStrokes.current = [];
-      const ctx = canvasRef.current?.getContext('2d');
-      if (ctx) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+      redrawAll([], panRef.current, scaleRef.current, null);
     };
 
     const onWbError = (err) => {
@@ -237,13 +326,87 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
       socket.off('board-cleared', onCleared);
       socket.off('whiteboard-error', onWbError);
     };
-  }, [socket, roomId, drawSingleStroke, redrawAll]);
+  }, [socket, roomId, redrawAll]);
 
   useEffect(() => {
     if (!socket || !isJoined) return;
     socket.emit('get-whiteboard-state', roomId);
   }, [socket, roomId, isJoined]);
 
+  // ── Keyboard shortcuts (Space to pan, tool keys, Delete selected) ──
+  const handleDeleteSelected = useCallback(() => {
+    const sid = selectedRef.current;
+    if (!sid || !socket) return;
+    allStrokes.current = allStrokes.current.filter((s) => s.strokeId !== sid);
+    setEmpty(!allStrokes.current.length);
+    setSelectedStrokeId(null);
+    setHoveredStrokeId(null);
+    socket.emit('delete-stroke', { roomId, strokeId: sid }, (ack) => {
+      if (ack && !ack.ok && ack.error) {
+        setWbError(ack.error);
+      }
+    });
+  }, [socket, roomId]);
+
+  useEffect(() => {
+    const isTypingTarget = (el) =>
+      el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+
+    const onKeyDown = (e) => {
+      if (isTypingTarget(document.activeElement)) return;
+
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        setSpaceDown(true);
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedRef.current) {
+        e.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSelectedStrokeId(null);
+        setLabel(null);
+        setPalette(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const shortcutMap = {
+        v: 'select',
+        h: 'pan',
+        p: 'pen',
+        e: 'eraser',
+        r: 'rect',
+        o: 'circle',
+        d: 'diamond',
+        a: 'arrow',
+        t: 'text'
+      };
+      const nextTool = shortcutMap[e.key.toLowerCase()];
+      if (nextTool) {
+        setTool(nextTool);
+        setLabel(null);
+        setPalette(false);
+      }
+    };
+
+    const onKeyUp = (e) => {
+      if (e.code === 'Space') {
+        setSpaceDown(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [handleDeleteSelected]);
+
+  // ── Coordinate helpers ────────────────────────────────────────
   function getPos(e) {
     const rect = canvasRef.current.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -251,7 +414,7 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
 
   function getVirtualPos(e) {
     const pos = getPos(e);
-    return { x: (pos.x - pan.x) / scale, y: (pos.y - pan.y) / scale };
+    return { x: (pos.x - panRef.current.x) / scaleRef.current, y: (pos.y - panRef.current.y) / scaleRef.current };
   }
 
   function emitStrokeEnd(strokeId) {
@@ -265,22 +428,61 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     });
   }
 
+  // ── Canvas hover glow tracker (60fps DOM CSS variables) ───────
+  function handleAreaPointerMove(e) {
+    const el = wbRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--cx', `${e.clientX - rect.left}px`);
+    el.style.setProperty('--cy', `${e.clientY - rect.top}px`);
+    el.setAttribute('data-hover', 'true');
+  }
+
+  function handleAreaPointerLeave() {
+    wbRef.current?.setAttribute('data-hover', 'false');
+  }
+
+  // ── Pointer handlers ──────────────────────────────────────────
   function onMouseDown(e) {
     if (e.target !== canvasRef.current) return;
-
     setPalette(false);
+
+    // Middle-click, right-click, Space+drag, or Hand tool -> Pan infinite canvas
+    if (e.button === 1 || e.button === 2 || spaceDown || tool === 'pan') {
+      panOverride.current = true;
+      setIsPanning(true);
+      lastPos.current = getPos(e);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    if (tool === 'select') {
+      const vpos = getVirtualPos(e);
+      const hitId = hitTestStrokes(allStrokes.current, vpos.x, vpos.y, scaleRef.current);
+      setSelectedStrokeId(hitId);
+      if (hitId) {
+        draggingSelection.current = true;
+        setIsDraggingItem(true);
+        dragOrigin.current = vpos;
+        dragTotalDelta.current = { x: 0, y: 0 };
+      }
+      return;
+    }
+
     if (tool === 'text') {
+      setSelectedStrokeId(null);
       setLabel(getVirtualPos(e));
       return;
     }
+
+    setSelectedStrokeId(null);
     drawing.current = true;
     hasStrokeSegments.current = false;
     const strokeId = `s-${userName || 'u'}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
     currentStrokeIdRef.current = strokeId;
 
-    if (tool === 'pan') {
-      lastPos.current = getPos(e);
-    } else if (SHAPE_TOOLS.includes(tool)) {
+    if (SHAPE_TOOLS.includes(tool)) {
       const vpos = getVirtualPos(e);
       lastPos.current = vpos;
       setCurrentShape({ type: tool, x0: vpos.x, y0: vpos.y, x1: vpos.x, y1: vpos.y, strokeId });
@@ -290,13 +492,43 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
   }
 
   function onMouseMove(e) {
-    if (!drawing.current) return;
-
-    if (tool === 'pan') {
+    if (panOverride.current) {
       const curr = getPos(e);
       const prev = lastPos.current;
       setPan((p) => ({ x: p.x + (curr.x - prev.x), y: p.y + (curr.y - prev.y) }));
       lastPos.current = curr;
+      return;
+    }
+
+    if (draggingSelection.current && selectedRef.current) {
+      const vpos = getVirtualPos(e);
+      const dx = vpos.x - dragOrigin.current.x;
+      const dy = vpos.y - dragOrigin.current.y;
+      if (dx === 0 && dy === 0) return;
+      dragOrigin.current = vpos;
+      dragTotalDelta.current = {
+        x: dragTotalDelta.current.x + dx,
+        y: dragTotalDelta.current.y + dy
+      };
+      allStrokes.current = allStrokes.current.map((s) =>
+        s.strokeId === selectedRef.current
+          ? { ...s, x0: s.x0 + dx, y0: s.y0 + dy, x1: s.x1 + dx, y1: s.y1 + dy }
+          : s
+      );
+      redrawAll(allStrokes.current, panRef.current, scaleRef.current, null);
+      return;
+    }
+
+    if (!drawing.current) {
+      if (tool === 'select' && e.target === canvasRef.current) {
+        const vpos = getVirtualPos(e);
+        const hitId = hitTestStrokes(allStrokes.current, vpos.x, vpos.y, scaleRef.current);
+        if (hitId !== hoveredRef.current) {
+          setHoveredStrokeId(hitId);
+        }
+      } else if (hoveredRef.current) {
+        setHoveredStrokeId(null);
+      }
       return;
     }
 
@@ -311,21 +543,6 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     const activeColor = tool === 'eraser' ? 'eraser' : color;
     const activeSize = tool === 'eraser' ? brushSize * 4 : brushSize;
 
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.save();
-    ctx.translate(pan.x, pan.y);
-    ctx.scale(scale, scale);
-    drawSingleStroke(ctx, {
-      x0: prev.x,
-      y0: prev.y,
-      x1: curr.x,
-      y1: curr.y,
-      color: activeColor,
-      size: activeSize,
-      type: 'pen'
-    });
-    ctx.restore();
-
     const newStroke = {
       x0: prev.x,
       y0: prev.y,
@@ -339,11 +556,34 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     setEmpty(false);
     hasStrokeSegments.current = true;
     allStrokes.current.push(newStroke);
+    redrawAll(allStrokes.current, panRef.current, scaleRef.current, null);
     socket.emit('drawing', { roomId, ...newStroke });
     lastPos.current = curr;
   }
 
   function onMouseUp() {
+    if (panOverride.current) {
+      panOverride.current = false;
+      setIsPanning(false);
+      return;
+    }
+
+    if (draggingSelection.current) {
+      draggingSelection.current = false;
+      setIsDraggingItem(false);
+      const { x: dx, y: dy } = dragTotalDelta.current;
+      const sid = selectedRef.current;
+      dragTotalDelta.current = { x: 0, y: 0 };
+      if (sid && socket && (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25)) {
+        socket.emit('move-stroke', { roomId, strokeId: sid, dx, dy }, (ack) => {
+          if (ack && !ack.ok && ack.error) {
+            setWbError(ack.error);
+          }
+        });
+      }
+      return;
+    }
+
     if (!drawing.current) return;
     drawing.current = false;
     const strokeId = currentStrokeIdRef.current;
@@ -372,17 +612,35 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     currentStrokeIdRef.current = null;
   }
 
+  function handleDoubleClick(e) {
+    if (tool === 'select' && e.target === canvasRef.current) {
+      const vpos = getVirtualPos(e);
+      if (!hitTestStrokes(allStrokes.current, vpos.x, vpos.y, scaleRef.current)) {
+        setLabel(vpos);
+      }
+    }
+  }
+
+  // ── Trackpad / Mouse Wheel: Scroll to Pan, Ctrl/Cmd/Pinch to Zoom ──
   function handleWheel(e) {
     e.preventDefault();
-    const rect = canvasRef.current.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
-    const newScale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale + delta));
-    if (newScale === scale) return;
-    const r = newScale / scale;
-    setScale(newScale);
-    setPan({ x: mouseX - (mouseX - pan.x) * r, y: mouseY - (mouseY - pan.y) * r });
+    if (e.ctrlKey || e.metaKey) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = Math.exp(-e.deltaY * 0.006);
+      const newScale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor));
+      if (newScale === scale) return;
+      const r = newScale / scale;
+      setScale(newScale);
+      setPan({ x: mouseX - (mouseX - pan.x) * r, y: mouseY - (mouseY - pan.y) * r });
+      return;
+    }
+
+    setPan((p) => ({
+      x: p.x - e.deltaX,
+      y: p.y - e.deltaY
+    }));
   }
 
   function zoomIn() {
@@ -407,6 +665,11 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     setScale(ns);
   }
 
+  function resetView() {
+    setScale(1);
+    setPan({ x: 0, y: 0 });
+  }
+
   function handleExport() {
     const link = document.createElement('a');
     link.download = `whiteboard-${roomId}.png`;
@@ -429,12 +692,12 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     }
     const zoom = Math.max(
       MIN_ZOOM,
-      Math.min(1.1, (width - 80) / (right - left || 1), (height - 200) / (bottom - top || 1))
+      Math.min(1.2, (width - 80) / (right - left || 1), (height - 160) / (bottom - top || 1))
     );
     setScale(zoom);
     setPan({
       x: (width - (left + right) * zoom) / 2,
-      y: (height - (top + bottom) * zoom) / 2 + 16
+      y: (height - (top + bottom) * zoom) / 2 + 12
     });
   }
 
@@ -447,19 +710,7 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
     }
     emitStrokeEnd(strokeId);
     setEmpty(false);
-    redrawAll(allStrokes.current, pan, scale);
-  }
-
-  function handleRenderDiagramCode() {
-    const { marks } = buildDiagramMarks(diagramText);
-    if (!marks.length) {
-      setWbError('Add at least one node or connection (e.g. Web -> API).');
-      return;
-    }
-    setWbError('');
-    insert(marks);
-    fit(marks);
-    setCodeOpen(false);
+    redrawAll(allStrokes.current, pan, scale, null);
   }
 
   function addLabel(event) {
@@ -503,20 +754,46 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
   }
 
   const tools = [
-    ['pan', 'Pan', Hand],
-    ['pen', 'Pen', Pencil],
-    ['eraser', 'Eraser', Eraser],
-    ['rect', 'Rectangle', Square],
-    ['circle', 'Circle', Circle],
-    ['diamond', 'Diamond', Diamond],
-    ['arrow', 'Arrow', MoveUpRight],
-    ['text', 'Text', Type]
+    ['select', 'Select & Move (V)', MousePointer2],
+    ['pan', 'Move Canvas (H / Space)', Hand],
+    ['pen', 'Pen (P)', Pencil],
+    ['eraser', 'Eraser (E)', Eraser],
+    ['rect', 'Rectangle (R)', Square],
+    ['circle', 'Circle (O)', Circle],
+    ['diamond', 'Diamond (D)', Diamond],
+    ['arrow', 'Arrow (A)', MoveUpRight],
+    ['text', 'Text (T)', Type]
   ];
 
-  const parsedPreview = parseDiagramCode(diagramText);
+  const isHandActive = tool === 'pan' || spaceDown || isPanning;
+  const gridSize = Math.max(8, 22 * scale);
+  const gridStyle = {
+    backgroundPosition: `${pan.x}px ${pan.y}px`,
+    backgroundSize: `${gridSize}px ${gridSize}px`
+  };
+
+  let canvasCursorClass = '';
+  if (isPanning) canvasCursorClass = 'wb__canvas--grabbing';
+  else if (isHandActive) canvasCursorClass = 'wb__canvas--grab';
+  else if (tool === 'select') {
+    if (isDraggingItem) canvasCursorClass = 'wb__canvas--grabbing';
+    else if (hoveredStrokeId) canvasCursorClass = 'wb__canvas--move';
+    else canvasCursorClass = 'wb__canvas--default';
+  }
+
+  const centerWorldX = Math.round(-pan.x / scale);
+  const centerWorldY = Math.round(-pan.y / scale);
 
   return (
-    <div className="wb">
+    <div
+      ref={wbRef}
+      className="wb"
+      data-hover="false"
+      data-hand={isHandActive ? 'true' : 'false'}
+      onPointerMove={handleAreaPointerMove}
+      onPointerEnter={handleAreaPointerMove}
+      onPointerLeave={handleAreaPointerLeave}
+    >
       <div className="wb__toolbar" role="group" aria-label="Drawing tools">
         {tools.map(([id, title, Icon]) => (
           <button
@@ -527,6 +804,10 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
               setTool(id);
               setLabel(null);
               setPalette(false);
+              if (id !== 'select') {
+                setSelectedStrokeId(null);
+                setHoveredStrokeId(null);
+              }
             }}
             aria-pressed={tool === id}
             aria-label={title}
@@ -535,21 +816,6 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
             <Icon size={17} />
           </button>
         ))}
-        <span className="wb__divider" />
-        <button
-          id="wb-tool-code"
-          className="wb__code-btn"
-          aria-expanded={codeOpen}
-          aria-pressed={codeOpen}
-          onClick={() => {
-            setCodeOpen((prev) => !prev);
-            setPalette(false);
-          }}
-          title="Diagram-as-Code"
-        >
-          <Code2 size={16} />
-          <span>Diagram Code</span>
-        </button>
         <button
           className="wb__tool-btn wb__style"
           aria-label="Brush settings"
@@ -567,6 +833,15 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
         </div>
       )}
 
+      {selectedStrokeId && (
+        <div className="wb__selection-bar">
+          <span className="mono">Item selected · drag to move</span>
+          <button type="button" onClick={handleDeleteSelected} title="Delete selected (Del)">
+            <Trash2 size={14} /> Delete
+          </button>
+        </div>
+      )}
+
       <div className="wb__options" data-open={palette}>
         {PRESET_COLORS.map((c) => {
           const displayColor = isDark && c === '#242424' ? '#f1f1f1' : c;
@@ -579,7 +854,13 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
               aria-pressed={color === c}
               aria-label={'Color ' + c}
             >
-              {color === c && <Check size={12} strokeWidth={3} color={isDark && c === '#242424' ? '#171717' : '#ffffff'} />}
+              {color === c && (
+                <Check
+                  size={12}
+                  strokeWidth={3}
+                  color={isDark && c === '#242424' ? '#171717' : '#ffffff'}
+                />
+              )}
             </button>
           );
         })}
@@ -595,55 +876,6 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
         <span className="mono">{brushSize}px</span>
       </div>
 
-      {/* ── Eraser Diagram-as-Code Drawer ── */}
-      {codeOpen && (
-        <div className="wb__code-panel" role="dialog" aria-label="Diagram as Code">
-          <div className="wb__code-head">
-            <div>
-              <span className="eyebrow-mono">DIAGRAM-AS-CODE</span>
-              <span className="wb__code-stats mono">
-                {parsedPreview.nodeCount} nodes · {parsedPreview.edgeCount} edges
-              </span>
-            </div>
-            <button type="button" onClick={() => setCodeOpen(false)} aria-label="Close diagram code">
-              <X size={15} />
-            </button>
-          </div>
-
-          <div className="wb__code-templates">
-            {DIAGRAM_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                className="wb__tpl-chip"
-                onClick={() => setDiagramText(tpl.code)}
-              >
-                {tpl.label}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            className="wb__code-input mono"
-            value={diagramText}
-            onChange={(e) => setDiagramText(e.target.value)}
-            spellCheck={false}
-            placeholder={'client Web App\ngateway API Gateway\ndatabase MongoDB\n\nWeb App -> API Gateway\nAPI Gateway -> MongoDB'}
-          />
-
-          <div className="wb__code-foot">
-            <span className="wb__code-hint mono">types: client, gateway, service, cache, database</span>
-            <button
-              type="button"
-              className="btn-primary wb__code-run"
-              onClick={handleRenderDiagramCode}
-            >
-              <Play size={13} /> Render on Canvas
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="wb__actions">
         <button title="Undo" disabled={empty} onClick={handleUndo}>
           <Undo2 size={16} />
@@ -656,33 +888,13 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
         </button>
       </div>
 
-      {empty && !currentShape && !label && !codeOpen && (
-        <div className="wb__starter">
-          <div className="wb__starter-btns">
-            <button
-              onClick={() => {
-                const marks = architecture();
-                insert(marks);
-                fit(marks);
-              }}
-            >
-              <Workflow size={16} /> Insert architecture example
-            </button>
-            <button onClick={() => setCodeOpen(true)}>
-              <Code2 size={16} /> Diagram from code
-            </button>
-          </div>
-          <span>or start sketching anywhere on the grid</span>
-        </div>
-      )}
-
       {label && (
         <form
           className="wb__label"
           onSubmit={addLabel}
           style={{
-            left: Math.min(canvasRef.current.clientWidth - 218, label.x * scale + pan.x),
-            top: Math.max(24, Math.min(canvasRef.current.clientHeight - 30, label.y * scale + pan.y))
+            left: Math.max(12, Math.min(canvasRef.current.clientWidth - 220, label.x * scale + pan.x)),
+            top: Math.max(24, Math.min(canvasRef.current.clientHeight - 36, label.y * scale + pan.y))
           }}
         >
           <input
@@ -702,20 +914,20 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
       )}
 
       <div className="wb__zoom-controls">
+        <span className="wb__coords mono" title="Infinite canvas offset">
+          {centerWorldX}, {centerWorldY}
+        </span>
+        <span className="wb__divider" />
+        <button title="Recenter origin (0, 0)" onClick={resetView}>
+          <Crosshair size={15} />
+        </button>
         <button title="Fit drawing" disabled={empty} onClick={() => fit(allStrokes.current)}>
           <Maximize size={15} />
         </button>
         <button className="wb__zoom-btn" onClick={zoomOut} title="Zoom out">
           −
         </button>
-        <button
-          className="wb__zoom-level mono"
-          onClick={() => {
-            setScale(1);
-            setPan({ x: 0, y: 0 });
-          }}
-          title="Reset zoom"
-        >
+        <button className="wb__zoom-level mono" onClick={resetView} title="Reset zoom to 100%">
           {Math.round(scale * 100)}%
         </button>
         <button className="wb__zoom-btn" onClick={zoomIn} title="Zoom in">
@@ -723,12 +935,17 @@ export default function Whiteboard({ socket, roomId, userName, isJoined = true }
         </button>
       </div>
 
-      <div className="wb__area">
+      {/* ── Infinite Dot-Grid Canvas + Full-Canvas Hover Glow ── */}
+      <div className="wb__area" style={gridStyle}>
+        <div className="wb__glow-dots" style={gridStyle} aria-hidden="true" />
+        <div className="wb__glow-spotlight" aria-hidden="true" />
         <canvas
           ref={canvasRef}
-          className={`wb__canvas ${tool === 'pan' ? 'wb__canvas--grab' : ''}`}
+          className={`wb__canvas ${canvasCursorClass}`}
+          onContextMenu={(e) => e.preventDefault()}
+          onDoubleClick={handleDoubleClick}
           onPointerDown={(event) => {
-            if (!event.isPrimary || event.button !== 0) return;
+            if (!event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             onMouseDown(event);
           }}

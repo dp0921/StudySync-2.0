@@ -505,6 +505,33 @@ test('6. rooms are isolated and expired rooms are rejected', async () => {
   socketExpired.disconnect();
 });
 
+test('6b. move-stroke and delete-stroke persist across reconnects', async () => {
+  const clientA = await connectSocket(baseUrl, 'SynthUserA');
+  await emitAck(clientA, 'join-room', { roomId });
+
+  await emitAck(clientA, 'drawing', {
+    roomId, x0: 100, y0: 100, x1: 200, y1: 180, color: '#2866df', size: 2, strokeId: 'move-box-1', type: 'rect'
+  });
+  await emitAck(clientA, 'stroke-end', { roomId, strokeId: 'move-box-1' });
+
+  const moved = await emitAck(clientA, 'move-stroke', {
+    roomId, strokeId: 'move-box-1', dx: 45, dy: -20
+  });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.changed, true);
+  const movedStroke = moved.strokes.find((s) => s.strokeId === 'move-box-1');
+  assert.equal(movedStroke.x0, 145);
+  assert.equal(movedStroke.y0, 80);
+
+  const deleted = await emitAck(clientA, 'delete-stroke', {
+    roomId, strokeId: 'move-box-1'
+  });
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.strokes.some((s) => s.strokeId === 'move-box-1'), false);
+
+  clientA.disconnect();
+});
+
 test('7. database failure returns explicit errors and never reports unsaved edits as saved', async () => {
   const clientA = await connectSocket(baseUrl, 'SynthUserA');
   const joinOk = await emitAck(clientA, 'join-room', { roomId });

@@ -1,6 +1,6 @@
 /* ============================================================
    StudySync — Whiteboard.css
-   Eraser.io-inspired Dot-Grid Infinite Canvas & Diagram Code UI
+   Infinite Moveable Interactive Canvas + Hand Hover Glow
    ============================================================ */
 
 .wb {
@@ -9,6 +9,8 @@
   position: relative;
   container-type: size;
   background-color: var(--canvas-bg);
+  --cx: 50%;
+  --cy: 50%;
 }
 
 .wb__area {
@@ -16,11 +18,75 @@
   inset: 0;
   overflow: hidden;
   background-color: var(--canvas-bg);
-  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image: radial-gradient(var(--canvas-dot) 1.15px, transparent 1.15px);
+  background-size: 22px 22px;
+  transition: box-shadow 0.25s ease;
+}
+
+/* ── Entire-Canvas Glowing Hover Layers ── */
+.wb__glow-spotlight,
+.wb__glow-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.wb__glow-spotlight {
+  z-index: 1;
+  background: radial-gradient(
+    380px circle at var(--cx) var(--cy),
+    rgba(40, 102, 223, 0.13),
+    rgba(0, 169, 229, 0.06) 42%,
+    transparent 74%
+  );
+}
+
+.wb__glow-dots {
+  z-index: 1;
+  background-image: radial-gradient(rgba(0, 169, 229, 0.72) 1.4px, transparent 1.4px);
+  -webkit-mask-image: radial-gradient(230px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
+  mask-image: radial-gradient(230px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
+}
+
+.wb[data-hover='true'] .wb__glow-spotlight,
+.wb[data-hover='true'] .wb__glow-dots {
+  opacity: 1;
+}
+
+.wb[data-hover='true'] .wb__area {
+  box-shadow:
+    inset 0 0 36px rgba(40, 102, 223, 0.10),
+    inset 0 0 0 1px rgba(40, 102, 223, 0.22);
+}
+
+/* Amplified neon-blue aura across the entire canvas when Hand tool hovers */
+.wb[data-hover='true'][data-hand='true'] .wb__glow-spotlight {
+  background: radial-gradient(
+    460px circle at var(--cx) var(--cy),
+    rgba(0, 169, 229, 0.24),
+    rgba(40, 102, 223, 0.14) 38%,
+    rgba(122, 90, 248, 0.05) 60%,
+    transparent 78%
+  );
+}
+
+.wb[data-hover='true'][data-hand='true'] .wb__glow-dots {
+  background-image: radial-gradient(rgba(0, 169, 229, 0.95) 1.75px, transparent 1.75px);
+  -webkit-mask-image: radial-gradient(290px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
+  mask-image: radial-gradient(290px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
+}
+
+.wb[data-hover='true'][data-hand='true'] .wb__area {
+  box-shadow:
+    inset 0 0 54px rgba(0, 169, 229, 0.20),
+    inset 0 0 0 1.5px rgba(0, 169, 229, 0.45);
 }
 
 .wb__canvas {
+  position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   display: block;
@@ -28,21 +94,31 @@
   touch-action: none;
 }
 
+.wb__canvas--default {
+  cursor: default;
+}
+
+.wb__canvas--move {
+  cursor: move;
+}
+
 .wb__canvas--grab {
   cursor: grab;
 }
 
-.wb__canvas--grab:active {
+.wb__canvas--grabbing {
   cursor: grabbing;
 }
 
+/* ── Floating HUD Controls ── */
 .wb__toolbar,
 .wb__options,
 .wb__actions,
 .wb__zoom-controls,
-.wb__label {
+.wb__label,
+.wb__selection-bar {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -55,7 +131,7 @@
 
 .wb__toolbar,
 .wb__options,
-.wb__starter {
+.wb__selection-bar {
   left: 50%;
   transform: translateX(-50%);
 }
@@ -80,6 +156,23 @@
   cursor: pointer;
 }
 
+.wb__selection-bar {
+  bottom: 14px;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.wb__selection-bar button {
+  padding: 0 9px;
+  height: 26px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+  font-weight: 600;
+}
+
 .wb__divider {
   height: 18px;
   width: 1px;
@@ -95,6 +188,13 @@
 .wb__zoom-controls {
   right: 14px;
   bottom: 14px;
+}
+
+.wb__coords {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .wb button {
@@ -124,17 +224,6 @@
   background: var(--ink-primary);
 }
 
-.wb .wb__code-btn {
-  padding-inline: 10px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.wb .wb__code-btn[aria-pressed='true'] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .wb .wb__color {
   border-radius: 50%;
   height: 19px;
@@ -162,139 +251,9 @@
   font-size: 11.5px;
 }
 
-/* ── Empty Starter ── */
-.wb__starter {
-  position: absolute;
-  z-index: 2;
-  top: 46%;
-  text-align: center;
-  color: var(--text-tertiary);
-  font-size: 12.5px;
-  pointer-events: none;
-}
-
-.wb__starter-btns {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.wb__starter-btns button {
-  pointer-events: auto;
-  height: 38px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-sm);
-  font-weight: 600;
-}
-
-.wb__starter-btns button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* ── Diagram-as-Code Floating Panel ── */
-.wb__code-panel {
-  position: absolute;
-  top: 66px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 12;
-  width: min(440px, calc(100% - 28px));
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.wb__code-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wb__code-head > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.wb__code-stats {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.wb__code-templates {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.wb__tpl-chip {
-  height: 26px !important;
-  padding: 0 9px !important;
-  font-size: 11.5px !important;
-  border: 1px solid var(--border-subtle) !important;
-  background: var(--bg-secondary) !important;
-  color: var(--text-secondary) !important;
-}
-
-.wb__tpl-chip:hover {
-  border-color: var(--accent) !important;
-  color: var(--accent) !important;
-}
-
-.wb__code-input {
-  width: 100%;
-  min-height: 170px;
-  resize: vertical;
-  font-size: 12px;
-  line-height: 1.55;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
-  padding: 10px 12px;
-}
-
-.wb__code-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.wb__code-hint {
-  font-size: 10.5px;
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb__code-run {
-  height: 32px !important;
-  padding: 0 12px !important;
-  background: var(--ink-primary) !important;
-  color: var(--bg-surface) !important;
-  font-weight: 600 !important;
-}
-
-.wb__code-run:hover {
-  opacity: 0.88;
-}
-
 /* ── Label Input ── */
 .wb__label {
-  z-index: 6;
+  z-index: 8;
   width: 212px;
   margin-top: -22px;
 }
@@ -312,7 +271,7 @@
   left: 50%;
   transform: translateX(-50%);
   top: 60px;
-  z-index: 8;
+  z-index: 9;
   padding: 6px 12px;
   border-radius: 8px;
   background: var(--danger-bg);
@@ -322,7 +281,7 @@
   font-weight: 600;
 }
 
-@container (max-width: 620px), (max-height: 500px) {
+@container (max-width: 660px), (max-height: 500px) {
   .wb .wb__style {
     display: inline-flex;
   }
@@ -334,14 +293,11 @@
     padding: 4px;
     gap: 1px;
   }
-  .wb .wb__code-btn span {
-    display: none;
-  }
-  .wb .wb__code-btn {
-    padding-inline: 6px;
-  }
   .wb__options {
     top: 52px;
+  }
+  .wb__coords {
+    display: none;
   }
   .wb__actions,
   .wb__zoom-controls {
@@ -352,22 +308,16 @@
   .wb__actions { left: 10px; }
   .wb__zoom-controls { right: 10px; }
   .wb__toolbar button {
-    min-width: min(30px, 8.2cqw);
+    min-width: min(30px, 8cqw);
   }
 }
 
-@container (max-width: 355px) {
+@container (max-width: 380px) {
   .wb__actions button:last-child {
     font-size: 0;
     gap: 0;
   }
   .wb__options {
     gap: 5px;
-  }
-}
-
-@container (max-height: 260px) {
-  .wb__starter span {
-    display: none;
   }
 }

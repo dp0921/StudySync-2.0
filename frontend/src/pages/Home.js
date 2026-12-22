@@ -1,16 +1,12 @@
 /**
  * StudySync — Home.js
  * Eraser.io-inspired Workspace Console & Room Management
+ * Users enter any subject freely (no hardcoded default subject).
  */
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Globe,
-  Cpu,
-  BarChart3,
-  Sigma,
-  Server,
   Plus,
   KeyRound,
   ArrowRight,
@@ -25,19 +21,11 @@ import { createRoom, joinRoom, getMyRooms } from '../utils/api';
 import { BrandMark, ThemeToggle } from '../components/BrandMark';
 import './Home.css';
 
-const SUBJECT_OPTIONS = [
-  { id: 'Web Development', label: 'Web Dev', Icon: Globe, accent: 'var(--accent)' },
-  { id: 'Artificial Intelligence', label: 'AI & ML', Icon: Cpu, accent: 'var(--pill-violet)' },
-  { id: 'Data Science', label: 'Data Science', Icon: BarChart3, accent: 'var(--pill-emerald)' },
-  { id: 'Mathematics', label: 'Mathematics', Icon: Sigma, accent: 'var(--pill-amber)' },
-  { id: 'Computer Systems', label: 'Systems', Icon: Server, accent: 'var(--danger)' }
-];
-
 export default function Home() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
-  const [subject, setSubject] = useState(SUBJECT_OPTIONS[0].id);
+  const [subject, setSubject] = useState('');
   const [topic, setTopic] = useState('');
   const [createErr, setCreateErr] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
@@ -68,6 +56,10 @@ export default function Home() {
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     setCreateErr('');
+    if (!subject.trim()) {
+      setCreateErr('Please enter a subject');
+      return;
+    }
     if (!topic.trim()) {
       setCreateErr('Topic is required');
       return;
@@ -75,7 +67,7 @@ export default function Home() {
 
     setCreateLoading(true);
     try {
-      const res = await createRoom({ subject, topic: topic.trim() });
+      const res = await createRoom({ subject: subject.trim(), topic: topic.trim() });
       if (res.success && res.data) {
         navigate(`/room/${res.data.roomId}`);
       }
@@ -145,7 +137,7 @@ export default function Home() {
       <main className="dashboard-container">
         <div className="dashboard-intro">
           <div>
-            <p className="eyebrow-mono">DOCUMENTS &amp; DIAGRAMS</p>
+            <p className="eyebrow-mono">DOCUMENTS &amp; INTERACTIVE CANVAS</p>
             <h2>Your study workspaces</h2>
           </div>
         </div>
@@ -160,37 +152,33 @@ export default function Home() {
               </div>
               <h2 className="card-title">Create Study Room</h2>
               <p className="card-description">
-                Spin up a synchronized doc + diagram canvas. Invite peers via code or link.
+                Choose any subject and topic to launch a live collaborative doc and infinite canvas.
               </p>
 
               {createErr && <div className="panel-error">⚠️ {createErr}</div>}
 
               <form onSubmit={handleCreateRoom} className="dashboard-form">
                 <div className="form-group">
-                  <span className="form-group-label">Subject Domain</span>
-                  <div className="subject-selectors">
-                    {SUBJECT_OPTIONS.map(({ id, label, Icon, accent }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`subject-pill ${subject === id ? 'subject-pill--active' : ''}`}
-                        onClick={() => setSubject(id)}
-                        style={{ '--pill-accent': accent }}
-                      >
-                        <Icon size={14} />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <label htmlFor="subject-input">Subject</label>
+                  <input
+                    id="subject-input"
+                    name="subject"
+                    type="text"
+                    placeholder="Enter any subject (e.g., Physics, Calculus, Literature)"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    maxLength={100}
+                    required
+                  />
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="topic-input">Document &amp; Diagram Topic</label>
+                  <label htmlFor="topic-input">Study Topic</label>
                   <input
                     id="topic-input"
                     name="topic"
                     type="text"
-                    placeholder="e.g., Session 4: Designing REST endpoints"
+                    placeholder="e.g., Thermodynamics Ch. 3 or Exam Review"
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
                     maxLength={150}
@@ -273,7 +261,7 @@ export default function Home() {
               </div>
               <h2 className="card-title">Active Rooms</h2>
               <p className="card-description">
-                Resume a recent document and diagram session.
+                Resume a recent document and interactive canvas session.
               </p>
 
               {myRoomsLoading ? (

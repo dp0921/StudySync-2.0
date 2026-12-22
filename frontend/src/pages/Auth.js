@@ -1,18 +1,18 @@
 /**
  * StudySync — Auth.js
- * Eraser.io-inspired Landing & Guest Workspace Sign-In
+ * Eraser.io-inspired Landing & Guest Workspace Sign-In (no default diagram or diagram-code)
  */
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText,
-  Workflow,
-  Code2,
+  PenTool,
+  Move,
   Users,
   ArrowRight,
   Download,
   Layers,
-  Terminal,
+  MessageSquare,
   Sparkles,
   CheckCircle2
 } from 'lucide-react';
@@ -83,7 +83,6 @@ export default function Auth() {
           </a>
           <div className="landing-nav__links">
             <a href="#workspace">Workspace</a>
-            <a href="#diagram-as-code">Diagram-as-Code</a>
             <a href="#capabilities">Capabilities</a>
           </div>
         </div>
@@ -99,9 +98,9 @@ export default function Auth() {
       <main id="top" className="landing-main">
         <section className="hero-section">
           <div className="hero-copy">
-            <p className="eyebrow-mono hero-eyebrow">COLLABORATIVE ENGINEERING &amp; STUDY WORKSPACE</p>
+            <p className="eyebrow-mono hero-eyebrow">COLLABORATIVE DOCS &amp; INFINITE CANVAS</p>
             <h1 className="hero-title">
-              Documents &amp; diagrams
+              Documents &amp; whiteboards
               <br />
               <span className="hero-title--muted">for study teams</span>
             </h1>
@@ -111,18 +110,18 @@ export default function Auth() {
                 <FileText size={13} /> Markdown docs
               </span>
               ,{' '}
-              <span className="inline-mark inline-mark--violet">
-                <Code2 size={13} /> diagram-as-code
+              <span className="inline-mark inline-mark--amber">
+                <Move size={13} /> infinite moveable canvas
               </span>
               ,{' '}
-              <span className="inline-mark inline-mark--amber">
-                <Workflow size={13} /> infinite canvas
+              <span className="inline-mark inline-mark--violet">
+                <PenTool size={13} /> interactive shapes
               </span>
               , and{' '}
               <span className="inline-mark inline-mark--emerald">
                 <Users size={13} /> live sync
               </span>{' '}
-              — all in one keyboard-first workspace.
+              — for any subject you choose.
             </p>
           </div>
 
@@ -174,7 +173,7 @@ export default function Auth() {
           </div>
         </section>
 
-        {/* ── Live Workspace Architectural Preview Frame ── */}
+        {/* ── Live Workspace Preview Frame ── */}
         <section id="workspace" className="preview-stage">
           <div className="preview-frame">
             <span className="grid-tick grid-tick--tl">+</span>
@@ -185,7 +184,7 @@ export default function Auth() {
             <div className="preview-topbar">
               <div className="preview-crumbs">
                 <BrandMark size={18} />
-                <span className="mono">workspace / systems / distributed-cache</span>
+                <span className="mono">workspace / your-subject / session-notes</span>
               </div>
               <div className="preview-modes">
                 <span>Doc</span>
@@ -193,65 +192,43 @@ export default function Auth() {
                 <span>Canvas</span>
               </div>
               <div className="preview-status">
-                <span className="status-dot" /> 3 synced
+                <span className="status-dot" /> Live sync
               </div>
             </div>
 
             <div className="preview-split">
               <div className="preview-doc">
                 <div className="preview-doc__bar">
-                  <span className="eyebrow-mono">MARKDOWN SPEC</span>
+                  <span className="eyebrow-mono">SHARED DOCUMENT</span>
                   <span className="preview-badge">Saved</span>
                 </div>
-                <h3># Read-Through Cache Design</h3>
+                <h3># Study Session Outline</h3>
                 <p>
-                  Requests hit <code>API Gateway</code> before checking the low-latency{' '}
-                  <code>Redis</code> cluster.
+                  Capture structured Markdown notes, formulas, and checklists alongside an open
+                  infinite canvas.
                 </p>
                 <ul>
                   <li>
-                    <span className="check-box" /> Cache miss falls back to primary{' '}
-                    <code>MongoDB</code>
+                    <span className="check-box" /> Live Markdown Write &amp; Preview modes
                   </li>
                   <li>
-                    <span className="check-box" /> Write-behind buffer flushes every{' '}
-                    <code>250ms</code>
+                    <span className="check-box" /> Automatic versioned sync across all peers
+                  </li>
+                  <li>
+                    <span className="check-box" /> One-click export to clean PDF &amp; PNG
                   </li>
                 </ul>
-                <pre className="preview-code">{`client Web App\ngateway API Gateway\ncache Redis\ndatabase MongoDB\n\nWeb App -> API Gateway\nAPI Gateway -> Redis\nAPI Gateway -> MongoDB`}</pre>
               </div>
 
-              <div id="diagram-as-code" className="preview-canvas">
+              <div className="preview-canvas preview-canvas--blank">
                 <div className="preview-canvas__hud">
-                  <span>Diagram-as-Code</span>
-                  <span className="mono">100%</span>
+                  <span>Infinite Canvas</span>
+                  <span className="mono">0, 0 · 100%</span>
                 </div>
-                <div className="diagram-flow">
-                  <div className="diag-node diag-node--blue">
-                    <span className="diag-node__tag">client</span>
-                    <strong>Web App</strong>
-                  </div>
-                  <div className="diag-arrow">↓</div>
-                  <div className="diag-node diag-node--violet">
-                    <span className="diag-node__tag">gateway</span>
-                    <strong>API Gateway</strong>
-                  </div>
-                  <div className="diag-branches">
-                    <div className="diag-branch">
-                      <div className="diag-arrow">↙</div>
-                      <div className="diag-node diag-node--amber">
-                        <span className="diag-node__tag">cache</span>
-                        <strong>Redis Cache</strong>
-                      </div>
-                    </div>
-                    <div className="diag-branch">
-                      <div className="diag-arrow">↘</div>
-                      <div className="diag-node diag-node--emerald">
-                        <span className="diag-node__tag">database</span>
-                        <strong>MongoDB</strong>
-                      </div>
-                    </div>
-                  </div>
+                <div className="preview-canvas__glow" aria-hidden="true" />
+                <div className="preview-canvas__note">
+                  <span className="eyebrow-mono">INTERACTIVE CANVAS</span>
+                  <p>Pan anywhere, zoom smoothly, draw freely, and select or move objects in real time.</p>
                 </div>
               </div>
             </div>
@@ -260,7 +237,7 @@ export default function Auth() {
 
         {/* ── Hairline Architectural Feature Grid ── */}
         <section id="capabilities" className="bento-section">
-          <p className="eyebrow-mono bento-eyebrow">BUILT LIKE ERASER — TUNED FOR LIVE STUDY ROOMS</p>
+          <p className="eyebrow-mono bento-eyebrow">BUILT FOR LIVE STUDY COLLABORATION</p>
           <div className="hair-grid">
             <span className="grid-tick" style={{ left: '50%', top: '0%' }}>+</span>
             <span className="grid-tick" style={{ left: '50%', top: '50%' }}>+</span>
@@ -274,30 +251,30 @@ export default function Auth() {
               </div>
               <h3>Markdown Notes &amp; Live Preview</h3>
               <p>
-                Write structured specs, checklists, headings, and fenced code blocks with real-time
+                Write structured specs, checklists, headings, and code blocks with real-time
                 optimistic version sync across peers.
               </p>
             </article>
 
             <article className="hair-cell">
               <div className="hair-cell__icon hair-cell__icon--violet">
-                <Terminal size={18} />
+                <Layers size={18} />
               </div>
-              <h3>Diagram-as-Code Generator</h3>
+              <h3>Infinite Moveable &amp; Interactive Canvas</h3>
               <p>
-                Define nodes and arrows in plain text and render clean, auto-laid-out architecture
-                cards directly onto the shared canvas.
+                Pan and zoom across an unbounded dot-grid, select and drag elements anywhere, and
+                enjoy subtle cursor glow feedback as you explore.
               </p>
             </article>
 
             <article className="hair-cell">
               <div className="hair-cell__icon hair-cell__icon--amber">
-                <Layers size={18} />
+                <MessageSquare size={18} />
               </div>
-              <h3>Infinite Dot-Grid Canvas</h3>
+              <h3>Any Subject &amp; Live Room Chat</h3>
               <p>
-                Pan, zoom, sketch freehand, drop flowchart shapes, add labels, and undo stroke groups
-                with full MongoDB persistence.
+                Create rooms for any subject you choose, invite peers via code or URL, and discuss
+                changes in the collapsible room chat drawer.
               </p>
             </article>
 
@@ -307,8 +284,8 @@ export default function Auth() {
               </div>
               <h3>Instant PDF &amp; PNG Export</h3>
               <p>
-                Export clean study docs to PDF and high-resolution canvas snapshots to PNG—plus
-                built-in live room chat.
+                Export study documents to PDF and canvas snapshots to PNG anytime, backed by
+                durable MongoDB room persistence.
               </p>
             </article>
           </div>
@@ -318,7 +295,7 @@ export default function Auth() {
       <footer className="landing-footer">
         <div className="landing-footer__inner">
           <span className="mono"><Sparkles size={13} /> StudySync 2.0</span>
-          <span>Docs, diagrams, and real-time rooms</span>
+          <span>Docs, interactive canvas, and real-time rooms</span>
         </div>
       </footer>
     </div>

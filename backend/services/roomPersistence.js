@@ -514,6 +514,127 @@ async function undoWhiteboardStroke(roomId) {
   };
 }
 
+async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy }) {
+  ensurePersistenceAvailable();
+  const id = normalizeRoomId(roomId);
+  const sid = typeof strokeId === 'string' ? strokeId.trim().slice(0, 128) : '';
+  const deltaX = Number(dx);
+  const deltaY = Number(dy);
+
+  if (!sid || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
+    return { ok: false, error: 'Invalid move payload' };
+  }
+
+  const translateStrokes = (strokes) => {
+    let changed = false;
+    const next = strokes.map((s) => {
+      if (s.strokeId !== sid) return s;
+      const nx0 = s.x0 + deltaX;
+      const ny0 = s.y0 + deltaY;
+      const nx1 = s.x1 + deltaX;
+      const ny1 = s.y1 + deltaY;
+      if (![nx0, ny0, nx1, ny1].every((n) => Number.isFinite(n) && Math.abs(n) <= MAX_COORD)) {
+        return s;
+      }
+      changed = true;
+      return { ...s, x0: nx0, y0: ny0, x1: nx1, y1: ny1 };
+    });
+    return { changed, next };
+  };
+
+  if (getStorageMode() === 'mongodb') {
+    const room = await Room.findOne(activeRoomFilter(id))
+      .select('whiteboardStrokes whiteboardVersion')
+      .lean();
+    if (!room) {
+      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    }
+    const { changed, next } = translateStrokes(room.whiteboardStrokes || []);
+    if (!changed) {
+      return { ok: true, changed: false, strokes: room.whiteboardStrokes || [], version: room.whiteboardVersion || 0 };
+    }
+    const updated = await Room.findOneAndUpdate(
+      activeRoomFilter(id),
+      {
+        $set: { whiteboardStrokes: next },
+        $inc: { whiteboardVersion: 1 }
+      },
+      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+    ).lean();
+    if (!updated) {
+      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    }
+    return {
+      ok: true,
+      changed: true,
+      strokes: updated.whiteboardStrokes || [],
+      version: updated.whiteboardVersion || 0
+    };
+  }
+
+  const room = getActiveMemRoom(id);
+  if (!room) {
+    return { ok: false, notFound: true, error: 'Room not found or expired' };
+  }
+  const { changed, next } = translateStrokes(room.whiteboardStrokes || []);
+  if (changed) {
+    room.whiteboardStrokes = next;
+    room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
+  }
+  return {
+    ok: true,
+    changed,
+    strokes: room.whiteboardStrokes,
+    version: room.whiteboardVersion || 0
+  };
+}
+
+async function deleteWhiteboardStrokeGroup({ roomId, strokeId }) {
+  ensurePersistenceAvailable();
+  const id = normalizeRoomId(roomId);
+  const sid = typeof strokeId === 'string' ? strokeId.trim().slice(0, 128) : '';
+  if (!sid) {
+    return { ok: false, error: 'Invalid strokeId' };
+  }
+
+  if (getStorageMode() === 'mongodb') {
+    const updated = await Room.findOneAndUpdate(
+      activeRoomFilter(id),
+      {
+        $pull: { whiteboardStrokes: { strokeId: sid } },
+        $inc: { whiteboardVersion: 1 }
+      },
+      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+    ).lean();
+    if (!updated) {
+      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    }
+    return {
+      ok: true,
+      changed: true,
+      strokes: updated.whiteboardStrokes || [],
+      version: updated.whiteboardVersion || 0
+    };
+  }
+
+  const room = getActiveMemRoom(id);
+  if (!room) {
+    return { ok: false, notFound: true, error: 'Room not found or expired' };
+  }
+  const before = room.whiteboardStrokes.length;
+  room.whiteboardStrokes = room.whiteboardStrokes.filter((s) => s.strokeId !== sid);
+  const changed = room.whiteboardStrokes.length !== before;
+  if (changed) {
+    room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
+  }
+  return {
+    ok: true,
+    changed,
+    strokes: room.whiteboardStrokes,
+    version: room.whiteboardVersion || 0
+  };
+}
+
 async function clearWhiteboard(roomId) {
   ensurePersistenceAvailable();
   const id = normalizeRoomId(roomId);
@@ -603,6 +724,8 @@ module.exports = {
   getWhiteboardState,
   appendWhiteboardStrokes,
   undoWhiteboardStroke,
+  moveWhiteboardStrokeGroup,
+  deleteWhiteboardStrokeGroup,
   clearWhiteboard,
   getChatHistory,
   appendChatMessage
