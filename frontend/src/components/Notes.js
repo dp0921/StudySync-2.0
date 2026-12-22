@@ -4,49 +4,66 @@
  * CO6: Socket.io auto-save sync; PDF export with jsPDF
  */
 import React, { useState, useEffect } from 'react';
-import { useDebounce } from '../hooks/useDebounce';
 import { jsPDF } from 'jspdf';
+import { NotebookPen, Download, List, ListChecks, ListOrdered, Minus, Plus } from 'lucide-react';
 import './Notes.css';
 
-export default function Notes({ socket, roomId, userName }) {
-  const [content,   setContent]  = useState('');
+export default function Notes({ topic, socket, roomId, userName }) {
+  const editor = React.useRef(null);
+  const [fontSize, setFontSize] = useState(16);
+  const [snapshot, setSnapshot]  = useState('');
   const [saved,     setSaved]    = useState(null); // Date of last save
-  const [wordCount, setWordCount] = useState(0);
 
-  // CO1: Debounce — only sync after 400ms pause in typing
-  const debouncedContent = useDebounce(content, 400);
+  // Keep remote snapshots separate from edits queued for broadcast.
+  const [pending, setPending] = useState(null);
 
-  // Load notes on mount
+  const content = pending ?? snapshot;
+
   useEffect(() => {
     if (!socket) return;
+    function receive(text) {
+      setSnapshot(text);
+    }
+    socket.on('notes-sync', receive);
+    socket.on('notes-updated', receive);
     socket.emit('get-notes', roomId);
-
-    socket.on('notes-sync',    text => { setContent(text); countWords(text); });
-    socket.on('notes-updated', text => { setContent(text); countWords(text); });
-
     return () => {
-      socket.off('notes-sync');
-      socket.off('notes-updated');
+      socket.off('notes-sync', receive);
+      socket.off('notes-updated', receive);
     };
   }, [socket, roomId]);
 
-  // CO6: Sync to server after debounce
   useEffect(() => {
-    if (debouncedContent === undefined) return;
-    if (!socket) return;
-    socket.emit('update-notes', { roomId, notes: debouncedContent, userName });
-    setSaved(new Date());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedContent]);
+    if (!socket || pending === null) return;
+    const timer = setTimeout(() => {
+      socket.emit('update-notes', { roomId, notes: pending, userName });
+      setSnapshot(pending);
+      setSaved(new Date());
+      setPending(null);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [pending, socket, roomId, userName]);
 
   function handleChange(e) {
-    setContent(e.target.value);
-    countWords(e.target.value);
+    setPending(e.target.value);
+    setSaved(null);
   }
 
-  function countWords(text) {
-    const words = text.trim().split(/\s+/).filter(Boolean);
-    setWordCount(words.length);
+  const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
+
+  function addList(kind) {
+    const field = editor.current;
+    const start = content.lastIndexOf('\n', field.selectionStart - 1) + 1;
+    const end = field.selectionEnd;
+    const lines = content.slice(start, end).split('\n');
+    const updated = lines.map((line, i) => {
+      const prefix = kind === 'number' ? (i + 1) + '. ' : kind === 'task' ? '☐ ' : '• ';
+      return prefix + line.replace(/^(?:[☐•]|\d+\.) /, '');
+    }).join('\n');
+    setPending(content.slice(0, start) + updated + content.slice(end));
+    setSaved(null);
+    field.focus();
+    requestAnimationFrame(() => field.setSelectionRange(start + updated.length, start + updated.length));
   }
 
   function handleExportPDF() {
@@ -80,7 +97,7 @@ export default function Notes({ socket, roomId, userName }) {
     <div className="notes">
       <div className="notes__header">
         <div className="notes__title-group">
-          <h3 className="notes__title">Shared Notes</h3>
+          <h3 className="notes__title"><NotebookPen size={18} /> Shared notes</h3>
           <span className="notes__wc">{wordCount} words</span>
         </div>
 
@@ -96,13 +113,24 @@ export default function Notes({ socket, roomId, userName }) {
             onClick={handleExportPDF}
             title="Export to PDF"
           >
-            Export PDF
+            <Download size={15} /> PDF
           </button>
         </div>
       </div>
 
+      <div className="notes__tools" role="group" aria-label="Note tools">
+        <button title="Bullet list" onClick={() => addList('bullet')}><List /></button>
+        <button title="Numbered list" onClick={() => addList('number')}><ListOrdered /></button>
+        <button title="Checklist" onClick={() => addList('task')}><ListChecks /></button>
+        <button title="Decrease font size" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}><Minus /></button>
+        <span>{fontSize}px</span>
+        <button title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}><Plus /></button>
+      </div>
+      {topic && <h2 className="notes__topic">{topic}</h2>}
       <label htmlFor="notes-editor" className="visually-hidden">Notes Editor</label>
       <textarea
+        ref={editor}
+        style={{ fontSize }}
         id="notes-editor"
         name="notes"
         className="notes__editor"

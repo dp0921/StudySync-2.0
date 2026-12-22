@@ -8,10 +8,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../hooks/useSocket';
 import { getRoom } from '../utils/api';
-import Sidebar    from '../components/Sidebar';
 import Whiteboard from '../components/Whiteboard';
 import Notes      from '../components/Notes';
 import Chat       from '../components/Chat';
+import { Copy, FileText, Columns2, PenTool, Users, Check } from 'lucide-react';
 import './Room.css';
 
 export default function Room() {
@@ -25,7 +25,8 @@ export default function Room() {
   const [roomData, setRoomData] = useState(null);
   const [loading,  setLoading]  = useState(true);
   const [error,    setError]    = useState('');
-  const [mode,     setMode]     = useState('whiteboard');  // 'whiteboard' | 'notes'
+  const [copyStatus, setCopyStatus] = useState('');
+  const [mode,     setMode]     = useState('split');
 
   // CO6: WebSocket hook (withCredentials session passed inside useSocket)
   const { socket, participants, isConnected } = useSocket(roomId, userName);
@@ -53,11 +54,20 @@ export default function Room() {
   }
 
   // ── Copy room ID to clipboard
-  function handleCopyId() {
-    navigator.clipboard.writeText(roomId)
-      .then(() => alert(`Access Code "${roomId}" copied!`))
-      .catch(() => {});
+  async function handleCopyId() {
+    try {
+      await navigator.clipboard.writeText(roomId);
+      setCopyStatus('Copied');
+    } catch {
+      window.prompt('Copy this room code', roomId);
+    }
   }
+
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = setTimeout(() => setCopyStatus(''), 2000);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
 
   if (loading) return (
     <div className="room-loading">
@@ -77,80 +87,70 @@ export default function Room() {
   return (
     <div className="room">
 
-      {/* ── Header — Premium Single line ──────── */}
-      <header className="room__header glass-panel">
-        <div className="room__header-left">
-          <span className="room__brand">⚡ StudySync</span>
-          <div className="room__title-group">
-            <span className="room__title-sep">/</span>
-            <div className="room__title">
-              <span className="room__subject-badge">{roomData?.subject}</span>
-              <span className="room__topic">{roomData?.topic}</span>
-            </div>
-            <button
-              id="copy-room-id-btn"
-              className="room__code-btn"
-              onClick={handleCopyId}
-              title="Click to copy Room Code"
-            >
-              {roomId} 📋
-            </button>
-          </div>
+      <header className="room__header">
+        <div className="room__identity">
+          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="var(--accent)" />
+            <path d="M7 18l9 5 9-5M7 13l9 5 9-5-9-5z" stroke="white" strokeWidth="2" strokeLinejoin="round" fill="none" />
+          </svg>
+          <strong>StudySync</strong>
+          <span className="room__topic">{[roomData?.subject, roomData?.topic].filter(Boolean).join(' / ')}</span>
         </div>
-
-        <div className="room__header-right">
-          <div className={`room__conn ${isConnected ? 'room__conn--on' : 'room__conn--off'}`}>
-            <span className="room__conn-dot" />
+        <div className="room__modes" role="group" aria-label="Workspace layout">
+          {[['Doc', FileText], ['Split', Columns2], ['Canvas', PenTool]].map(([label, Icon]) => (
+            <button key={label} aria-pressed={mode === label.toLowerCase()}
+              onClick={() => setMode(label.toLowerCase())}><Icon size={16} />{label}</button>
+          ))}
+        </div>
+        <div className="room__actions">
+          <span role="status" className={isConnected ? 'online' : ''} title={isConnected ? 'Connected' : 'Connecting…'}>
             {isConnected ? 'Connected' : 'Connecting…'}
-          </div>
-          <button
-            id="leave-btn"
-            className="room__leave-btn"
-            onClick={handleLeave}
-          >
-            Leave Space
+          </span>
+          {/* Room roster */}
+          {participants.length > 0 && (
+            <details className="room__participants">
+              <summary><Users size={16} /> People ({participants.length})</summary>
+              <div className="room__participants-list">
+                {participants.map((p, i) => (
+                  <div key={p.socketId || i} className="room__participant">
+                    <div
+                      className="room__participant-avatar"
+                      style={{ background: avatarColor(p.userName) }}
+                    >
+                      {p.userName.substring(0, 2).toUpperCase()}
+                    </div>
+                    <span className="room__participant-name">
+                      {p.userName} {p.userName === userName ? ' (You)' : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          <button id="copy-room-id-btn" onClick={handleCopyId} title={`Copy room code ${roomId}`}>
+            {copyStatus ? <Check size={16} /> : <Copy size={16} />}
+            {copyStatus || 'Copy code'}
           </button>
+          <button id="leave-btn" onClick={handleLeave}>Leave</button>
         </div>
       </header>
 
-      {/* ── Body ────────────────────────────── */}
       <div className="room__body">
-
-        {/* Sidebar — Navigation controls */}
-        <Sidebar currentMode={mode} onModeChange={setMode} />
-
-        {/* Main workspace (collaborative views) */}
         <main className="room__workspace">
-          {mode === 'whiteboard' && socket && <Whiteboard socket={socket} roomId={roomId} userName={userName} />}
-          {mode === 'notes'      && socket && <Notes      socket={socket} roomId={roomId} userName={userName} />}
+          {socket && (
+            <>
+              <div className="room__doc" hidden={mode === 'canvas'}>
+                <Notes topic={roomData?.topic} key={roomId} socket={socket} roomId={roomId} userName={userName} />
+              </div>
+              <div className="room__board" hidden={mode === 'doc'}>
+                <Whiteboard socket={socket} roomId={roomId} userName={userName} />
+              </div>
+            </>
+          )}
         </main>
-
-        {/* Chat panel */}
         {socket && <Chat socket={socket} roomId={roomId} userName={userName} />}
-
       </div>
 
-      {/* ── Floating Participant list tray ────────────────── */}
-      {participants.length > 0 && (
-        <aside className="room__participants glass-panel">
-          <p className="room__participants-title">Collaborators ({participants.length})</p>
-          <div className="room__participants-list">
-            {participants.map((p, i) => (
-              <div key={p.socketId || i} className="room__participant">
-                <div
-                  className="room__participant-avatar"
-                  style={{ background: avatarColor(p.userName) }}
-                >
-                  {p.userName.substring(0, 2).toUpperCase()}
-                </div>
-                <span className="room__participant-name">
-                  {p.userName} {p.userName === userName ? ' (You)' : ''}
-                </span>
-              </div>
-            ))}
-          </div>
-        </aside>
-      )}
 
     </div>
   );

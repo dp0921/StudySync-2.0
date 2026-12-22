@@ -3,6 +3,7 @@
  * CO5: useState, useEffect, useRef hooks; CO6: socket.io real-time events
  */
 import React, { useState, useEffect, useRef } from 'react';
+import { MessageCircle, ChevronRight } from 'lucide-react';
 import './Chat.css';
 
 export default function Chat({ socket, roomId, userName }) {
@@ -10,7 +11,7 @@ export default function Chat({ socket, roomId, userName }) {
   const [input,       setInput     ] = useState('');
   const [typingUsers, setTypingUsers] = useState(new Set());
   const [isTyping,    setIsTyping  ] = useState(false);
-  const [collapsed,   setCollapsed ] = useState(false);
+  const [collapsed,   setCollapsed ] = useState(true);
   const [unread,      setUnread    ] = useState(0);
 
   const bottomRef   = useRef(null);
@@ -61,8 +62,9 @@ export default function Chat({ socket, roomId, userName }) {
 
   // Auto-scroll on new messages
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typingUsers]);
+    const list = bottomRef.current?.parentElement;
+    if (list && !collapsed) list.scrollTop = list.scrollHeight;
+  }, [messages, typingUsers, collapsed]);
 
   // Clear unread when expanding
   function toggleChat() {
@@ -116,7 +118,7 @@ export default function Chat({ socket, roomId, userName }) {
         aria-label={collapsed ? 'Show Chat' : 'Hide Chat'}
       >
         <span className="chat__toggle-icon">
-          {collapsed ? '💬' : '◂'}
+          {collapsed ? <MessageCircle size={18} /> : <ChevronRight size={18} />}
         </span>
         {collapsed && unread > 0 && (
           <span className="chat__toggle-badge">{unread}</span>

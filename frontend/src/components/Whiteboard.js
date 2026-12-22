@@ -3,11 +3,13 @@
  * Collaborative canvas with pan/zoom, stroke undo, flowchart shapes, and text tool
  */
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { Hand, Pencil, Eraser, Square, Circle, Diamond, MoveUpRight, Type,
+  Undo2, Trash2, Download, Maximize, Workflow, Check, SlidersHorizontal } from 'lucide-react';
+import { architecture, drawCard } from './diagram';
 import './Whiteboard.css';
 
 const PRESET_COLORS = [
-  '#1A1A1A', '#EA4335', '#FBBC04', '#34A853',
-  '#4285F4', '#9334E6', '#E91E63', '#6C757D'
+  '#25273e', '#6651df', '#3274db', '#119783', '#e68a24', '#e35067'
 ];
 
 const SHAPE_TOOLS = ['rect', 'circle', 'diamond', 'arrow'];
@@ -16,13 +18,16 @@ const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.1;
 
 export default function Whiteboard({ socket, roomId, userName }) {
+  const [empty, setEmpty] = useState(true);
+  const [label, setLabel] = useState(null);
+  const [palette, setPalette] = useState(false);
   const canvasRef  = useRef(null);
   const drawing    = useRef(false);
   const lastPos    = useRef({ x: 0, y: 0 });
   const allStrokes = useRef([]);
   const currentStrokeIdRef = useRef(null);
 
-  const [color,        setColor       ] = useState('#1A1A1A');
+  const [color,        setColor       ] = useState(PRESET_COLORS[1]);
   const [brushSize,    setBrushSize   ] = useState(3);
   const [tool,         setTool        ] = useState('pen');
   const [pan,          setPan         ] = useState({ x: 0, y: 0 });
@@ -50,7 +55,12 @@ export default function Whiteboard({ socket, roomId, userName }) {
 
     const { x0, y0, x1, y1 } = s;
 
-    if (!s.type || s.type === 'pen' || s.type === 'eraser') {
+    if (typeof s.type === 'string' && s.type.startsWith('card-')) {
+      drawCard(ctx, s);
+    } else if (s.type === 'text') {
+      ctx.font = '600 18px system-ui';
+      ctx.fillText(s.text, x0, y0);
+    } else if (!s.type || s.type === 'pen' || s.type === 'eraser') {
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
@@ -140,14 +150,16 @@ export default function Whiteboard({ socket, roomId, userName }) {
   // ── Socket events ─────────────────────────────────────────────
   useEffect(() => {
     if (!socket) return;
-    socket.emit('get-whiteboard-state', roomId);
+
 
     socket.on('whiteboard-state', (strokes) => {
+      setEmpty(!strokes.length);
       allStrokes.current = strokes;
       redrawAll(strokes, pan, scale, currentShape);
     });
 
     socket.on('draw-update', (stroke) => {
+      setEmpty(false);
       allStrokes.current.push(stroke);
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) {
@@ -160,6 +172,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     });
 
     socket.on('board-cleared', () => {
+      setEmpty(true);
       allStrokes.current = [];
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
@@ -171,6 +184,14 @@ export default function Whiteboard({ socket, roomId, userName }) {
       socket.off('board-cleared');
     };
   }, [socket, roomId, drawSingleStroke, redrawAll, pan, scale, currentShape]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refresh = () => socket.emit('get-whiteboard-state', roomId);
+    if (socket.connected) refresh();
+    socket.on('connect', refresh);
+    return () => socket.off('connect', refresh);
+  }, [socket, roomId]);
 
   // ── Coordinate helpers ────────────────────────────────────────
   function getPos(e) {
@@ -187,6 +208,11 @@ export default function Whiteboard({ socket, roomId, userName }) {
   function onMouseDown(e) {
     if (e.target !== canvasRef.current) return;
 
+    setPalette(false);
+    if (tool === 'text') {
+      setLabel(getVirtualPos(e));
+      return;
+    }
     drawing.current = true;
     const strokeId = `s-${userName || 'u'}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
     currentStrokeIdRef.current = strokeId;
@@ -232,6 +258,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     ctx.restore();
 
     const newStroke = { x0: prev.x, y0: prev.y, x1: curr.x, y1: curr.y, color: activeColor, size: activeSize, strokeId: currentStrokeIdRef.current, type: 'pen' };
+    setEmpty(false);
     allStrokes.current.push(newStroke);
     socket.emit('drawing', { roomId, ...newStroke });
     lastPos.current = curr;
@@ -248,6 +275,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
         color: color, size: brushSize,
         strokeId: currentStrokeIdRef.current, type: currentShape.type
       };
+      setEmpty(false);
       allStrokes.current.push(finalShape);
       socket.emit('drawing', { roomId, ...finalShape });
       setCurrentShape(null);
@@ -294,73 +322,106 @@ export default function Whiteboard({ socket, roomId, userName }) {
     link.click();
   }
 
-  const TOOLS = [
-    { id: 'pan',     label: '✋', title: 'Pan' },
-    { id: 'pen',     label: '✏️', title: 'Pen' },
-    { id: 'eraser',  label: '🧽', title: 'Eraser' },
-    { id: 'rect',    label: '▭',  title: 'Rectangle' },
-    { id: 'circle',  label: '○',  title: 'Circle' },
-    { id: 'diamond', label: '◇',  title: 'Diamond' },
-    { id: 'arrow',   label: '→',  title: 'Arrow' }
-  ];
+  function fit(strokes) {
+    if (!strokes.length) return;
+    const { width, height } = canvasRef.current;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const { x0, y0, x1, y1 } of strokes) {
+      left = Math.min(left, x0, x1);
+      top = Math.min(top, y0, y1);
+      right = Math.max(right, x0, x1);
+      bottom = Math.max(bottom, y0, y1);
+    }
+    const zoom = Math.max(MIN_ZOOM, Math.min(1.15,
+      (width - 72) / (right - left || 1), (height - 200) / (bottom - top || 1)));
+    setScale(zoom);
+    setPan({ x: (width - (left + right) * zoom) / 2,
+      y: (height - (top + bottom) * zoom) / 2 + 12 });
+  }
 
-  const showColors = tool !== 'pan' && tool !== 'eraser';
-  const showSize   = tool !== 'pan';
+  function insert(marks) {
+    const strokeId = userName + '-' + Date.now() + '-' + Math.random();
+    for (const mark of marks) {
+      const stroke = { ...mark, strokeId };
+      allStrokes.current.push(stroke);
+      socket.emit('drawing', { roomId, ...stroke });
+    }
+    setEmpty(false);
+    redrawAll(allStrokes.current, pan, scale);
+  }
+
+  function addLabel(event) {
+    event.preventDefault();
+    const text = event.target.elements.caption.value.trim();
+    if (text) {
+      const ctx = canvasRef.current.getContext('2d');
+      ctx.font = '600 18px system-ui';
+      insert([{ type: 'text', color, text, size: 2, x0: label.x, y0: label.y,
+        x1: label.x + ctx.measureText(text).width, y1: label.y - 18 }]);
+    }
+    setLabel(null);
+  }
+
+  const tools = [
+    ['pan', 'Pan', Hand], ['pen', 'Pen', Pencil], ['eraser', 'Eraser', Eraser],
+    ['rect', 'Rectangle', Square], ['circle', 'Circle', Circle],
+    ['diamond', 'Diamond', Diamond], ['arrow', 'Arrow', MoveUpRight], ['text', 'Text', Type]
+  ];
 
   return (
     <div className="wb">
-      {/* ── Unified Toolbar ── */}
-      <div className="wb__toolbar">
-        {TOOLS.map(t => (
-          <button
-            key={t.id}
-            id={`wb-tool-${t.id}`}
-            className={`wb__tool-btn ${tool === t.id ? 'wb__tool-btn--active' : ''}`}
-            onClick={() => setTool(t.id)}
-            title={t.title}
-          >
-            {t.label}
+      <div className="wb__toolbar" role="group" aria-label="Drawing tools">
+        {tools.map(([id, title, Icon]) => (
+          <button key={id} id={'wb-tool-' + id} className="wb__tool-btn"
+            onClick={() => { setTool(id); setLabel(null); setPalette(false); }}
+            aria-pressed={tool === id} aria-label={title} title={title}>
+            <Icon size={18} />
           </button>
         ))}
-
-        {showColors && (
-          <>
-            <span className="wb__divider" />
-            {PRESET_COLORS.map(c => (
-              <button
-                key={c}
-                className={`wb__color ${color === c ? 'wb__color--active' : ''}`}
-                style={{ background: c }}
-                onClick={() => setColor(c)}
-                aria-label={`Color ${c}`}
-              />
-            ))}
-          </>
-        )}
-
-        {showSize && (
-          <>
-            <span className="wb__divider" />
-            <span className="wb__size-label">{brushSize}px</span>
-            <label htmlFor="wb-brush-size" className="visually-hidden">Brush Size</label>
-            <input
-              id="wb-brush-size"
-              name="brushSize"
-              type="range" className="wb__size-range"
-              min={1} max={24} value={brushSize}
-              onChange={e => setBrushSize(Number(e.target.value))}
-            />
-          </>
-        )}
-
-        <span className="wb__divider" />
-        <button className="wb__action-btn" onClick={() => socket.emit('undo-stroke', roomId)} title="Undo">↶ Undo</button>
-        <button className="wb__action-btn" onClick={() => socket.emit('clear-board', roomId)} title="Clear">Clear</button>
-        <button className="wb__action-btn wb__action-btn--accent" onClick={handleExport} title="Export">↓ PNG</button>
+        <button className="wb__tool-btn wb__style" aria-label="Brush settings"
+          title="Brush settings" aria-expanded={palette} onClick={() => setPalette(!palette)}>
+          <SlidersHorizontal size={18} style={{ color }} />
+        </button>
       </div>
+      <div className="wb__options" data-open={palette}>
+        {PRESET_COLORS.map(c => (
+          <button key={c} className="wb__color" style={{ background: c }}
+            onClick={() => setColor(c)} aria-pressed={color === c} aria-label={'Color ' + c}>
+            {color === c && <Check size={13} strokeWidth={3} />}
+          </button>
+        ))}
+        <span className="wb__divider" />
+        <input aria-label="Brush size" type="range" min="1" max="24" value={brushSize}
+          onChange={e => setBrushSize(Number(e.target.value))} />
+        <span>{brushSize}px</span>
+      </div>
+      <div className="wb__actions">
+        <button title="Undo" disabled={empty} onClick={() => socket.emit('undo-stroke', roomId)}><Undo2 /></button>
+        <button title="Clear" disabled={empty} onClick={() => {
+          if (window.confirm('Clear the entire board for everyone?')) socket.emit('clear-board', roomId);
+        }}><Trash2 /></button>
+        <button title="Export PNG" onClick={handleExport}><Download /> PNG</button>
+      </div>
+      {empty && !currentShape && !label && (
+        <div className="wb__starter">
+          <button onClick={() => { const marks = architecture(); insert(marks); fit(marks); }}>
+            <Workflow size={18} /> Insert architecture example
+          </button>
+          <span>or start drawing anywhere</span>
+        </div>
+      )}
+      {label && (
+        <form className="wb__label" onSubmit={addLabel}
+          style={{ left: Math.min(canvasRef.current.clientWidth - 218, label.x * scale + pan.x), top: Math.max(24, Math.min(canvasRef.current.clientHeight - 30, label.y * scale + pan.y)) }}>
+          <input autoFocus name="caption" aria-label="Canvas text" placeholder="Add a label"
+            maxLength={80} onKeyDown={e => { if (e.key === 'Escape') setLabel(null); }} />
+          <button aria-label="Add label"><Check size={18} /></button>
+        </form>
+      )}
 
       {/* ── Zoom HUD ── */}
       <div className="wb__zoom-controls">
+        <button title="Fit drawing" disabled={empty} onClick={() => fit(allStrokes.current)}><Maximize size={16} /></button>
         <button className="wb__zoom-btn" onClick={zoomOut} title="Zoom out">−</button>
         <button className="wb__zoom-level" onClick={() => { setScale(1); setPan({ x: 0, y: 0 }); }} title="Reset zoom">
           {Math.round(scale * 100)}%
@@ -373,10 +434,13 @@ export default function Whiteboard({ socket, roomId, userName }) {
         <canvas
           ref={canvasRef}
           className={`wb__canvas ${tool === 'pan' ? 'wb__canvas--grab' : ''}`}
-          onMouseDown={onMouseDown}
-          onMouseMove={onMouseMove}
-          onMouseUp={onMouseUp}
-          onMouseLeave={onMouseUp}
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            onMouseDown(event);
+          }}
+          onPointerMove={event => event.isPrimary && onMouseMove(event)}
+          onLostPointerCapture={onMouseUp}
           onWheel={handleWheel}
         />
       </div>
