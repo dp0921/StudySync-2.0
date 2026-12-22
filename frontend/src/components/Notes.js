@@ -1,12 +1,62 @@
 /**
  * StudySync — Notes.js
- * CO5: useEffect, useState, custom hooks; CO1: Debounce, ES6+
- * CO6: Socket.io durable auto-save sync with optimistic concurrency; PDF export with jsPDF
+ * Eraser-style Markdown Document Editor with Live Preview, Templates, & Durable Sync
  */
 import React, { useState, useEffect, useRef } from 'react';
 import { jsPDF } from 'jspdf';
-import { NotebookPen, Download, List, ListChecks, ListOrdered, Minus, Plus } from 'lucide-react';
+import {
+  FileText,
+  Download,
+  List,
+  ListChecks,
+  ListOrdered,
+  Heading2,
+  Code2,
+  Eye,
+  Pencil,
+  Minus,
+  Plus,
+  LayoutTemplate
+} from 'lucide-react';
+import MarkdownPreview from './MarkdownPreview';
 import './Notes.css';
+
+const DOC_TEMPLATES = [
+  {
+    id: 'design-doc',
+    label: 'Design Doc',
+    body: `# Architecture & System Design
+
+## Problem Statement
+Summarize the goal, constraints, and non-goals for this session.
+
+## Core Components
+- **Client**: Interactive workspace UI
+- **API / Realtime**: Stateless REST + Socket.IO rooms
+- **Storage**: MongoDB Atlas persistence
+
+## Action Items
+- [ ] Define data flow on the diagram canvas
+- [ ] Document edge cases & failure modes
+`
+  },
+  {
+    id: 'lecture',
+    label: 'Lecture Notes',
+    body: `# Lecture Summary
+
+> Key takeaway: capture core definitions first, then trace an example.
+
+## Concepts
+1. Primary principle or theorem
+2. Time / space trade-offs
+
+## Questions to Review
+- [ ] Re-derive core formula without notes
+- [ ] Sketch diagram on the canvas
+`
+  }
+];
 
 function normalizePayload(payload) {
   if (typeof payload === 'string') {
@@ -20,12 +70,14 @@ function normalizePayload(payload) {
 
 export default function Notes({ topic, socket, roomId, userName, isJoined = true }) {
   const editor = useRef(null);
-  const [fontSize, setFontSize]   = useState(16);
+  const [fontSize, setFontSize]   = useState(15);
+  const [viewMode, setViewMode]   = useState('write'); // 'write' | 'preview'
+  const [showTpl, setShowTpl]     = useState(false);
   const [snapshot, setSnapshot]   = useState('');
   const [pending, setPending]     = useState(null);
   const [loaded, setLoaded]       = useState(false);
   const [saved, setSaved]         = useState(null);
-  const [saveState, setSaveState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveState, setSaveState] = useState('idle');
   const [saveError, setSaveError] = useState('');
   const [syncTick, setSyncTick]   = useState(0);
 
@@ -129,7 +181,6 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
               setSaveState('error');
               setSaveError('Updated with newer notes from room');
             } else {
-              // User typed more while save was in flight; trigger retry against updated version
               setSyncTick((t) => t + 1);
             }
             return;
@@ -153,21 +204,54 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
 
   const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
 
+  function applyDraft(nextText, cursorPos = null) {
+    setPending(nextText);
+    setSaveState('idle');
+    setSaveError('');
+    setViewMode('write');
+    requestAnimationFrame(() => {
+      if (!editor.current) return;
+      editor.current.focus();
+      if (cursorPos !== null) {
+        editor.current.setSelectionRange(cursorPos, cursorPos);
+      }
+    });
+  }
+
   function addList(kind) {
     if (!loaded) return;
     const field = editor.current;
+    if (!field) {
+      const prefix = kind === 'number' ? '1. ' : kind === 'task' ? '- [ ] ' : '- ';
+      applyDraft((content ? content + '\n' : '') + prefix);
+      return;
+    }
     const start = content.lastIndexOf('\n', field.selectionStart - 1) + 1;
     const end = field.selectionEnd;
     const lines = content.slice(start, end).split('\n');
-    const updated = lines.map((line, i) => {
-      const prefix = kind === 'number' ? (i + 1) + '. ' : kind === 'task' ? '☐ ' : '• ';
-      return prefix + line.replace(/^(?:[☐•]|\d+\.) /, '');
-    }).join('\n');
-    setPending(content.slice(0, start) + updated + content.slice(end));
-    setSaveState('idle');
-    setSaveError('');
-    field.focus();
-    requestAnimationFrame(() => field.setSelectionRange(start + updated.length, start + updated.length));
+    const updated = lines
+      .map((line, i) => {
+        const prefix = kind === 'number' ? `${i + 1}. ` : kind === 'task' ? '- [ ] ' : '- ';
+        return prefix + line.replace(/^(?:-\s*\[[ xX]\]\s*|[☐•*-]\s*|\d+\.\s*)/, '');
+      })
+      .join('\n');
+    applyDraft(content.slice(0, start) + updated + content.slice(end), start + updated.length);
+  }
+
+  function insertSnippet(snippet) {
+    if (!loaded) return;
+    const field = editor.current;
+    const pos = field ? field.selectionStart : content.length;
+    const prefix = pos > 0 && content[pos - 1] !== '\n' ? '\n' : '';
+    const next = content.slice(0, pos) + prefix + snippet + content.slice(pos);
+    applyDraft(next, pos + prefix.length + snippet.length);
+  }
+
+  function insertTemplate(body) {
+    if (!loaded) return;
+    setShowTpl(false);
+    const next = content.trim() ? `${content.trimEnd()}\n\n${body}` : body;
+    applyDraft(next, next.length);
   }
 
   function handleExportPDF() {
@@ -175,7 +259,7 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
 
     doc.setFontSize(20);
     doc.setFont('helvetica', 'bold');
-    doc.text('StudySync Notes', 20, 20);
+    doc.text('StudySync Document', 20, 20);
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
@@ -197,14 +281,14 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
     <div className="notes">
       <div className="notes__header">
         <div className="notes__title-group">
-          <h3 className="notes__title"><NotebookPen size={18} /> Shared notes</h3>
-          <span className="notes__wc">{wordCount} words</span>
+          <h3 className="notes__title">
+            <FileText size={16} /> Document
+          </h3>
+          <span className="notes__wc mono">{wordCount}w</span>
         </div>
 
         <div className="notes__actions">
-          {saveState === 'saving' && (
-            <span className="notes__saving">Saving…</span>
-          )}
+          {saveState === 'saving' && <span className="notes__saving">Saving…</span>}
           {saveState === 'saved' && saved && (
             <span className="notes__saved">
               Saved {saved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -215,39 +299,118 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
               {saveError || 'Not saved'}
             </span>
           )}
+          <div className="notes__view-switch" role="group" aria-label="Document view">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'write'}
+              onClick={() => setViewMode('write')}
+              title="Edit Markdown"
+            >
+              <Pencil size={13} /> Write
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'preview'}
+              onClick={() => setViewMode('preview')}
+              title="Preview rendered Markdown"
+            >
+              <Eye size={13} /> Preview
+            </button>
+          </div>
           <button
             id="export-pdf-btn"
             className="notes__export-btn"
             onClick={handleExportPDF}
             title="Export to PDF"
           >
-            <Download size={15} /> PDF
+            <Download size={14} /> PDF
           </button>
         </div>
       </div>
 
-      <div className="notes__tools" role="group" aria-label="Note tools">
-        <button title="Bullet list" disabled={!loaded} onClick={() => addList('bullet')}><List /></button>
-        <button title="Numbered list" disabled={!loaded} onClick={() => addList('number')}><ListOrdered /></button>
-        <button title="Checklist" disabled={!loaded} onClick={() => addList('task')}><ListChecks /></button>
-        <button title="Decrease font size" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}><Minus /></button>
-        <span>{fontSize}px</span>
-        <button title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}><Plus /></button>
+      <div className="notes__tools" role="group" aria-label="Markdown tools">
+        <button title="Heading" disabled={!loaded} onClick={() => insertSnippet('## Section\n')}>
+          <Heading2 size={15} />
+        </button>
+        <button title="Bullet list" disabled={!loaded} onClick={() => addList('bullet')}>
+          <List size={15} />
+        </button>
+        <button title="Numbered list" disabled={!loaded} onClick={() => addList('number')}>
+          <ListOrdered size={15} />
+        </button>
+        <button title="Checklist" disabled={!loaded} onClick={() => addList('task')}>
+          <ListChecks size={15} />
+        </button>
+        <button title="Code block" disabled={!loaded} onClick={() => insertSnippet('```\n\n```\n')}>
+          <Code2 size={15} />
+        </button>
+
+        <div className="notes__tpl-wrap">
+          <button
+            type="button"
+            className="notes__tpl-btn"
+            disabled={!loaded}
+            onClick={() => setShowTpl((s) => !s)}
+            aria-expanded={showTpl}
+            title="Insert document template"
+          >
+            <LayoutTemplate size={14} /> Templates
+          </button>
+          {showTpl && (
+            <div className="notes__tpl-menu">
+              {DOC_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => insertTemplate(tpl.body)}
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="notes__font-ctrl">
+          <button title="Decrease font size" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}>
+            <Minus size={14} />
+          </button>
+          <span className="mono">{fontSize}px</span>
+          <button title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}>
+            <Plus size={14} />
+          </button>
+        </div>
       </div>
+
       {topic && <h2 className="notes__topic">{topic}</h2>}
-      <label htmlFor="notes-editor" className="visually-hidden">Notes Editor</label>
-      <textarea
-        ref={editor}
-        style={{ fontSize }}
-        id="notes-editor"
-        name="notes"
-        className="notes__editor"
-        value={content}
-        onChange={handleChange}
-        readOnly={!loaded}
-        placeholder={loaded ? 'Start writing…' : 'Loading shared notes…'}
-        spellCheck
-      />
+
+      {viewMode === 'preview' ? (
+        <div className="notes__preview-scroll" style={{ fontSize }}>
+          <MarkdownPreview content={content} />
+        </div>
+      ) : (
+        <>
+          <label htmlFor="notes-editor" className="visually-hidden">
+            Notes Editor
+          </label>
+          <textarea
+            ref={editor}
+            style={{ fontSize }}
+            id="notes-editor"
+            name="notes"
+            className="notes__editor"
+            value={content}
+            onChange={handleChange}
+            readOnly={!loaded}
+            placeholder={
+              loaded
+                ? 'Write Markdown notes, headings (#), checklists (- [ ]), or code blocks (```)…'
+                : 'Loading shared notes…'
+            }
+            spellCheck
+          />
+        </>
+      )}
     </div>
   );
 }

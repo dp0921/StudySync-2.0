@@ -1,42 +1,54 @@
 /**
  * StudySync — Home.js
- * User Dashboard & Room Management
+ * Eraser.io-inspired Workspace Console & Room Management
  */
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  Globe,
+  Cpu,
+  BarChart3,
+  Sigma,
+  Server,
+  Plus,
+  KeyRound,
+  ArrowRight,
+  LogOut,
+  FileCode2,
+  Clock,
+  Users,
+  FolderOpen
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createRoom, joinRoom, getMyRooms } from '../utils/api';
+import { BrandMark, ThemeToggle } from '../components/BrandMark';
 import './Home.css';
 
 const SUBJECT_OPTIONS = [
-  { id: 'Web Development', label: 'Web Dev', icon: '🌐', color: 'rgba(59, 130, 246, 0.15)' },
-  { id: 'Artificial Intelligence', label: 'AI & ML', icon: '🤖', color: 'rgba(139, 92, 246, 0.15)' },
-  { id: 'Data Science', label: 'Data Science', icon: '📊', color: 'rgba(16, 185, 129, 0.15)' },
-  { id: 'Mathematics', label: 'Mathematics', icon: '📐', color: 'rgba(245, 158, 11, 0.15)' },
-  { id: 'Computer Systems', label: 'Systems', icon: '💻', color: 'rgba(239, 68, 68, 0.15)' }
+  { id: 'Web Development', label: 'Web Dev', Icon: Globe, accent: 'var(--accent)' },
+  { id: 'Artificial Intelligence', label: 'AI & ML', Icon: Cpu, accent: 'var(--pill-violet)' },
+  { id: 'Data Science', label: 'Data Science', Icon: BarChart3, accent: 'var(--pill-emerald)' },
+  { id: 'Mathematics', label: 'Mathematics', Icon: Sigma, accent: 'var(--pill-amber)' },
+  { id: 'Computer Systems', label: 'Systems', Icon: Server, accent: 'var(--danger)' }
 ];
 
 export default function Home() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
-  // Create Room State
   const [subject, setSubject] = useState(SUBJECT_OPTIONS[0].id);
-  const [topic, setTopic]     = useState('');
+  const [topic, setTopic] = useState('');
   const [createErr, setCreateErr] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
 
-  // Join Room State
   const [roomIdInput, setRoomIdInput] = useState('');
   const [joinErr, setJoinErr] = useState('');
   const [joinLoading, setJoinLoading] = useState(false);
 
-  // User's Rooms
   const [myRooms, setMyRooms] = useState([]);
   const [myRoomsLoading, setMyRoomsLoading] = useState(true);
 
-  // Fetch user's active rooms
   useEffect(() => {
     async function fetchMyRooms() {
       try {
@@ -103,64 +115,77 @@ export default function Home() {
 
   return (
     <div className="dashboard-page">
-      {/* ── HEADER ──────────────────────────────────────────────────────── */}
-      <header className="dashboard-header glass-panel">
+      {/* ── Architectural Workspace Header ── */}
+      <header className="dashboard-header">
         <div className="dashboard-header__left">
-          <span className="brand-icon">⚡</span>
+          <BrandMark size={24} />
           <h1 className="brand-logo">StudySync</h1>
+          <span className="header-sep">/</span>
+          <span className="eyebrow-mono">WORKSPACE</span>
         </div>
 
         <div className="dashboard-header__right">
+          <ThemeToggle />
           <div className="user-badge">
             <div className="user-badge__avatar">
               {user?.username?.substring(0, 2).toUpperCase()}
             </div>
             <div className="user-badge__info">
               <span className="user-badge__name">{user?.username}</span>
-              <span className="user-badge__role">Student</span>
+              <span className="user-badge__role mono">guest-session</span>
             </div>
           </div>
           <button onClick={handleLogout} className="btn-secondary btn-logout">
-            Logout
+            <LogOut size={14} /> Logout
           </button>
         </div>
       </header>
 
-      {/* ── CONTENT GRID ────────────────────────────────────────────────── */}
+      {/* ── Content Grid ── */}
       <main className="dashboard-container">
+        <div className="dashboard-intro">
+          <div>
+            <p className="eyebrow-mono">DOCUMENTS &amp; DIAGRAMS</p>
+            <h2>Your study workspaces</h2>
+          </div>
+        </div>
+
         <div className="dashboard-grid">
-          
           {/* Left Panel: Creator & Joiner */}
           <div className="dashboard-left-col">
-            
-            {/* Create Room Panel */}
             <div className="dashboard-card glass-panel">
-              <h2 className="card-title">🚀 Create Study Room</h2>
-              <p className="card-description">Start a live space. Invited peers join instantly via code.</p>
+              <div className="card-eyebrow-row">
+                <span className="eyebrow-mono">01 / NEW WORKSPACE</span>
+                <Plus size={14} className="card-eyebrow-icon" />
+              </div>
+              <h2 className="card-title">Create Study Room</h2>
+              <p className="card-description">
+                Spin up a synchronized doc + diagram canvas. Invite peers via code or link.
+              </p>
 
               {createErr && <div className="panel-error">⚠️ {createErr}</div>}
 
               <form onSubmit={handleCreateRoom} className="dashboard-form">
                 <div className="form-group">
-                  <span className="form-group-label">Select Course Field</span>
+                  <span className="form-group-label">Subject Domain</span>
                   <div className="subject-selectors">
-                    {SUBJECT_OPTIONS.map((sub) => (
+                    {SUBJECT_OPTIONS.map(({ id, label, Icon, accent }) => (
                       <button
-                        key={sub.id}
+                        key={id}
                         type="button"
-                        className={`subject-pill ${subject === sub.id ? 'subject-pill--active' : ''}`}
-                        onClick={() => setSubject(sub.id)}
-                        style={{ '--pill-color': sub.color }}
+                        className={`subject-pill ${subject === id ? 'subject-pill--active' : ''}`}
+                        onClick={() => setSubject(id)}
+                        style={{ '--pill-accent': accent }}
                       >
-                        <span className="subject-pill__icon">{sub.icon}</span>
-                        <span className="subject-pill__label">{sub.label}</span>
+                        <Icon size={14} />
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="topic-input">Study Topic / Chapter</label>
+                  <label htmlFor="topic-input">Document &amp; Diagram Topic</label>
                   <input
                     id="topic-input"
                     name="topic"
@@ -173,26 +198,34 @@ export default function Home() {
                   />
                 </div>
 
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn-primary form-submit"
                   disabled={createLoading}
                 >
                   {createLoading && <span className="btn-spinner" />}
-                  {createLoading ? 'Building Room…' : 'Launch Session'}
+                  {createLoading ? 'Creating Workspace…' : 'Launch Workspace'}
+                  {!createLoading && <ArrowRight size={15} />}
                 </button>
               </form>
             </div>
 
-            {/* Join Room Panel */}
             <div className="dashboard-card glass-panel">
-              <h2 className="card-title">🔑 Enter Study Space</h2>
-              <p className="card-description">Paste a 6-character room access code below to join peers.</p>
+              <div className="card-eyebrow-row">
+                <span className="eyebrow-mono">02 / JOIN SESSION</span>
+                <KeyRound size={14} className="card-eyebrow-icon" />
+              </div>
+              <h2 className="card-title">Join by Room Code</h2>
+              <p className="card-description">
+                Enter a 6-character workspace code to collaborate in real time.
+              </p>
 
               {joinErr && <div className="panel-error">⚠️ {joinErr}</div>}
 
               <form onSubmit={handleJoinRoom} className="dashboard-form join-form-inline">
-                <label htmlFor="room-code-input" className="visually-hidden">Room Access Code</label>
+                <label htmlFor="room-code-input" className="visually-hidden">
+                  Room Access Code
+                </label>
                 <input
                   id="room-code-input"
                   name="roomId"
@@ -204,8 +237,8 @@ export default function Home() {
                   required
                   className="code-input"
                 />
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn-primary join-submit"
                   disabled={joinLoading}
                 >
@@ -214,48 +247,51 @@ export default function Home() {
                 </button>
               </form>
             </div>
-
           </div>
 
-          {/* Right Panel: User's Rooms and Statistics */}
+          {/* Right Panel: Metrics & Active Workspace Files */}
           <div className="dashboard-right-col">
-            
-            {/* Stats Summary */}
             <div className="stats-strip glass-panel">
               <div className="stat-card">
                 <span className="stat-card__val">{myRooms.length}</span>
-                <span className="stat-card__lbl">Rooms Created</span>
+                <span className="stat-card__lbl">Workspaces</span>
               </div>
               <div className="stat-card">
                 <span className="stat-card__val">24h</span>
-                <span className="stat-card__lbl">Session Limit</span>
+                <span className="stat-card__lbl">Room TTL</span>
               </div>
               <div className="stat-card">
-                <span className="stat-card__val">Active</span>
-                <span className="stat-card__lbl">Account Status</span>
+                <span className="stat-card__val stat-card__val--ok">Online</span>
+                <span className="stat-card__lbl">Sync Engine</span>
               </div>
             </div>
 
-            {/* My Active Rooms List */}
             <div className="dashboard-card my-rooms-card glass-panel">
-              <h2 className="card-title">📖 Your Active Rooms</h2>
-              <p className="card-description">Quickly resume your currently running workspace collaborations.</p>
+              <div className="card-eyebrow-row">
+                <span className="eyebrow-mono">03 / WORKSPACE FILES</span>
+                <FileCode2 size={14} className="card-eyebrow-icon" />
+              </div>
+              <h2 className="card-title">Active Rooms</h2>
+              <p className="card-description">
+                Resume a recent document and diagram session.
+              </p>
 
               {myRoomsLoading ? (
                 <div className="my-rooms-spinner-wrap">
                   <div className="spinner" />
                 </div>
               ) : myRooms.length === 0 ? (
-                <div className="my-rooms-empty">
-                  <span className="empty-icon">📂</span>
-                  <h3>No Active Spaces</h3>
-                  <p>Rooms you create will list here for 24 hours until expiration.</p>
+                <div className="my-rooms-empty hatched-bg">
+                  <FolderOpen size={28} className="empty-icon" />
+                  <h3>No Active Workspaces</h3>
+                  <p>Rooms you create appear here for 24 hours until expiration.</p>
                 </div>
               ) : (
                 <div className="my-rooms-list">
                   {myRooms.map((room) => (
-                    <div 
-                      key={room.roomId} 
+                    <button
+                      type="button"
+                      key={room.roomId}
                       className="room-list-item"
                       onClick={() => navigate(`/room/${room.roomId}`)}
                     >
@@ -265,22 +301,29 @@ export default function Home() {
                         </div>
                         <h4 className="room-list-item__topic">{room.topic}</h4>
                         <div className="room-list-item__meta">
-                          <span>⏱ Expires: {new Date(room.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                          <span>•</span>
-                          <span>👥 {room.participantCount} active</span>
+                          <span>
+                            <Clock size={11} /> Expires{' '}
+                            {new Date(room.expiresAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            <Users size={11} /> {room.participantCount} active
+                          </span>
                         </div>
                       </div>
                       <div className="room-list-item__right">
                         <span className="room-code-tag">{room.roomId}</span>
+                        <ArrowRight size={14} className="room-list-item__arrow" />
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
             </div>
-
           </div>
-
         </div>
       </main>
     </div>

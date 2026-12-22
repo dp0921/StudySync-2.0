@@ -1,56 +1,122 @@
 /* ============================================================
    StudySync — global.css
-   Minimalist Design System — Clean, Flat, Content-First
+   Eraser.io-inspired Architectural Design System
+   Warm paper (#fcfbf9) Light Mode & Charcoal (#171717) Dark Mode
    ============================================================ */
 
-/* ── CSS Custom Properties ──────────────────────────────────── */
 :root {
-  /* Backgrounds */
-  --bg-primary:   #FFFFFF;
-  --bg-secondary: #F8F9FA;
-  --bg-tertiary:  #F1F3F5;
+  /* Fonts */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Text */
-  --text-primary:   #1A1A1A;
-  --text-secondary: #6C757D;
-  --text-tertiary:  #ADB5BD;
+  /* Eraser Light Surface Hierarchy */
+  --bg-desk:      #fcfbf9;
+  --bg-primary:   #ffffff;
+  --bg-secondary: #fafafa;
+  --bg-tertiary:  #f1f1f1;
+  --bg-hover:     #ececec;
+  --bg-nav:       rgba(252, 251, 249, 0.84);
 
-  /* Borders */
-  --border: #E9ECEF;
+  /* Ink / Text */
+  --ink-primary:    #171717;
+  --text-primary:   #242424;
+  --text-secondary: #666666;
+  --text-tertiary:  #878787;
 
-  /* Accent — single color for all interactive elements */
-  --accent:       #4285F4;
-  --accent-hover: #3367D6;
+  /* Hairline Borders */
+  --border:        #d0d0d0;
+  --border-subtle: #e8e8e8;
+  --border-strong: #a5a5a5;
 
-  /* Status */
-  --success: #34A853;
-  --danger:  #EA4335;
-  --warning: #FBBC04;
+  /* Semantic & Brand Accents */
+  --accent:          #2866df;
+  --accent-hover:    #215ac8;
+  --accent-soft:     rgba(40, 102, 223, 0.10);
+  --blue-eraser:     #00a9e5;
+  --pill-violet:     #7a5af8;
+  --pill-emerald:    #1a8a5b;
+  --pill-amber:      #b4780a;
+  --success:         #1a8a5b;
+  --danger:          #c51023;
+  --danger-bg:       rgba(236, 44, 64, 0.08);
+  --danger-border:   rgba(236, 44, 64, 0.28);
+  --warning:         #b4780a;
+
+  /* Inverse Surface (for primary ink buttons) */
+  --bg-surface: #ffffff;
+
+  /* Canvas Grid */
+  --canvas-bg:  #fcfbf9;
+  --canvas-dot: rgba(135, 135, 135, 0.34);
+
+  /* Shadows */
+  --shadow-xs: 0 1px 0 rgba(236, 236, 236, 0.6);
+  --shadow-sm: 0 1px 0 rgba(236, 236, 236, 0.5), 0 0 6px rgba(23, 23, 23, 0.05);
+  --shadow-md: 0 1px 0 rgba(236, 236, 236, 0.5), 0 8px 24px rgba(23, 23, 23, 0.07);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.10);
 
   /* Layout */
-  --sidebar-w:  56px;
-  --header-h:   56px;
-  --chat-w:     320px;
+  --header-h: 56px;
+  --chat-w:   320px;
 
-  /* Radius */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* Radii */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
 
-  /* Spacing — 8px grid */
-  --space-1:  4px;
-  --space-2:  8px;
-  --space-3:  12px;
-  --space-4:  16px;
-  --space-5:  20px;
-  --space-6:  24px;
-  --space-8:  32px;
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
-  --space-16: 64px;
 
-  /* Transition */
-  --duration: 0.2s;
+  --duration: 0.15s;
+}
+
+:root.darkMode,
+[data-theme='dark'] {
+  --bg-desk:      #171717;
+  --bg-primary:   #1c1c1c;
+  --bg-secondary: #242424;
+  --bg-tertiary:  #2a2b2b;
+  --bg-hover:     #333436;
+  --bg-nav:       rgba(23, 23, 23, 0.85);
+
+  --ink-primary:    #ffffff;
+  --text-primary:   #f1f1f1;
+  --text-secondary: #a5a5a5;
+  --text-tertiary:  #878787;
+
+  --border:        #3a3a3a;
+  --border-subtle: #2a2b2b;
+  --border-strong: #666666;
+
+  --accent:        #68aaf2;
+  --accent-hover:  #457fe5;
+  --accent-soft:   rgba(104, 170, 242, 0.14);
+  --pill-violet:   #9b84fb;
+  --pill-emerald:  #6fcf97;
+  --pill-amber:    #f2b94b;
+  --success:       #6fcf97;
+  --danger:        #f05a68;
+  --danger-bg:     rgba(236, 44, 64, 0.14);
+  --danger-border: rgba(236, 44, 64, 0.35);
+
+  --bg-surface: #171717;
+
+  --canvas-bg:  #171717;
+  --canvas-dot: rgba(165, 165, 165, 0.2);
+
+  --shadow-xs: 0 1px 0 rgba(58, 58, 58, 0.5);
+  --shadow-sm: 0 1px 4px rgba(58, 58, 58, 0.45), 0 0 6px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 1px 0 rgba(58, 58, 58, 0.6), 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
 }
 
 /* ── Reset ──────────────────────────────────────────────────── */
@@ -67,13 +133,15 @@ html {
 
 body {
   min-height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
-  background: var(--bg-primary);
+  line-height: 1.5;
+  background: var(--bg-desk);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 #root {
@@ -85,6 +153,7 @@ body {
 /* ── Typography ─────────────────────────────────────────────── */
 h1, h2, h3, h4, h5, h6 {
   font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -92,14 +161,28 @@ p {
   color: var(--text-secondary);
 }
 
+code, pre, .mono {
+  font-family: var(--font-mono);
+}
+
+.eyebrow-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
 /* ── Buttons ────────────────────────────────────────────────── */
 button {
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 500;
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background var(--duration), border-color var(--duration), color var(--duration);
+  transition: background var(--duration) ease, border-color var(--duration) ease, color var(--duration) ease, transform var(--duration) ease;
   white-space: nowrap;
   background: none;
   color: inherit;
@@ -107,36 +190,77 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   outline: none;
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 button:disabled {
-  opacity: 0.4;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
-/* Button variants (used by Auth and Dashboard) */
+/* Eraser primary ink button (#171717 on light, #ffffff on dark) */
 .btn-primary {
-  background: var(--accent);
-  color: #ffffff;
-  padding: 10px 20px;
+  background: var(--ink-primary);
+  color: var(--bg-surface);
+  border: 1px solid transparent;
+  padding: 9px 16px;
+  font-weight: 600;
+  border-radius: var(--radius-md);
 }
 
 .btn-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  padding: 9px 16px;
+  font-weight: 600;
+  border-radius: var(--radius-md);
+}
+
+.btn-accent:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
 .btn-secondary {
-  background: var(--bg-tertiary);
+  background: var(--bg-primary);
   border: 1px solid var(--border);
   color: var(--text-primary);
-  padding: 10px 20px;
+  padding: 8px 14px;
+  font-weight: 500;
+  border-radius: var(--radius-md);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-secondary);
-  border-color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  border-color: var(--border-strong);
+}
+
+.theme-toggle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+
+.theme-toggle-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  border-color: var(--border);
+  color: var(--text-primary);
 }
 
 /* ── Inputs ─────────────────────────────────────────────────── */
@@ -148,8 +272,8 @@ input, textarea, select {
   border-radius: var(--radius-md);
   color: var(--text-primary);
   outline: none;
-  padding: 10px 14px;
-  transition: border-color var(--duration);
+  padding: 9px 13px;
+  transition: border-color var(--duration) ease, background var(--duration) ease;
 }
 
 input:focus, textarea:focus, select:focus {
@@ -160,10 +284,10 @@ input::placeholder, textarea::placeholder {
   color: var(--text-tertiary);
 }
 
-/* ── Scrollbar — Minimal ───────────────────────────────────── */
+/* ── Scrollbar ──────────────────────────────────────────────── */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -176,7 +300,7 @@ input::placeholder, textarea::placeholder {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--text-tertiary);
+  background: var(--border-strong);
 }
 
 /* ── Utility ────────────────────────────────────────────────── */
@@ -190,10 +314,10 @@ input::placeholder, textarea::placeholder {
 }
 
 .btn-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #ffffff;
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(128, 128, 128, 0.35);
+  border-top-color: currentColor;
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
 }
@@ -202,15 +326,23 @@ input::placeholder, textarea::placeholder {
   to { transform: rotate(360deg); }
 }
 
-/* ── Glass Panel Utility (for auth card compatibility) ─────── */
 .glass-panel {
   background: var(--bg-primary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-sm);
 }
 
-/* ── Screen Reader/A11y Helper ─────────────────────────────── */
+.hatched-bg {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 7px,
+    var(--border-subtle) 7px,
+    var(--border-subtle) 8px
+  ), var(--bg-secondary);
+}
+
 .visually-hidden {
   position: absolute !important;
   width: 1px !important;
@@ -222,4 +354,3 @@ input::placeholder, textarea::placeholder {
   white-space: nowrap !important;
   border: 0 !important;
 }
-
