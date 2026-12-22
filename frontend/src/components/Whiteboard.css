@@ -96,6 +96,21 @@
   margin-top: -22px;
 }
 .wb__label input { width: 100%; min-width: 0; border: none; padding: 6px; background: transparent; }
+.wb__error {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 72px;
+  z-index: 5;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: #fff1f3e6;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(12px);
+}
 @container (max-width: 560px), (max-height: 500px) {
   .wb .wb__style { display: inline-flex; }
   .wb__options:not([data-open=true]) { display: none; }

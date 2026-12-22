@@ -1,6 +1,7 @@
 /**
  * StudySync — Whiteboard.js
- * Collaborative canvas with pan/zoom, stroke undo, flowchart shapes, and text tool
+ * Collaborative canvas with pan/zoom, stroke undo, flowchart shapes, text tool,
+ * and reliable server persistence with explicit error reporting.
  */
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { Hand, Pencil, Eraser, Square, Circle, Diamond, MoveUpRight, Type,
@@ -17,14 +18,16 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.1;
 
-export default function Whiteboard({ socket, roomId, userName }) {
-  const [empty, setEmpty] = useState(true);
-  const [label, setLabel] = useState(null);
-  const [palette, setPalette] = useState(false);
-  const canvasRef  = useRef(null);
-  const drawing    = useRef(false);
-  const lastPos    = useRef({ x: 0, y: 0 });
-  const allStrokes = useRef([]);
+export default function Whiteboard({ socket, roomId, userName, isJoined = true }) {
+  const [empty, setEmpty]             = useState(true);
+  const [label, setLabel]             = useState(null);
+  const [palette, setPalette]         = useState(false);
+  const [wbError, setWbError]         = useState('');
+  const canvasRef          = useRef(null);
+  const drawing            = useRef(false);
+  const hasStrokeSegments  = useRef(false);
+  const lastPos            = useRef({ x: 0, y: 0 });
+  const allStrokes         = useRef([]);
   const currentStrokeIdRef = useRef(null);
 
   const [color,        setColor       ] = useState(PRESET_COLORS[1]);
@@ -34,6 +37,17 @@ export default function Whiteboard({ socket, roomId, userName }) {
   const [scale,        setScale       ] = useState(1);
   const [currentShape, setCurrentShape] = useState(null);
 
+  const panRef          = useRef(pan);
+  const scaleRef        = useRef(scale);
+  const currentShapeRef = useRef(currentShape);
+  const colorRef        = useRef(color);
+  const brushSizeRef    = useRef(brushSize);
+
+  panRef.current          = pan;
+  scaleRef.current        = scale;
+  currentShapeRef.current = currentShape;
+  colorRef.current        = color;
+  brushSizeRef.current    = brushSize;
 
   // ── Draw a single stroke or shape on the canvas ────────────────
   const drawSingleStroke = useCallback((ctx, s) => {
@@ -115,17 +129,17 @@ export default function Whiteboard({ socket, roomId, userName }) {
     ctx.translate(currentPan.x, currentPan.y);
     ctx.scale(currentScale, currentScale);
 
-    strokes.forEach(s => drawSingleStroke(ctx, s));
+    strokes.forEach((s) => drawSingleStroke(ctx, s));
 
     if (activeShape) {
       drawSingleStroke(ctx, {
         ...activeShape,
-        color: color,
-        size: brushSize
+        color: colorRef.current,
+        size: brushSizeRef.current
       });
     }
     ctx.restore();
-  }, [drawSingleStroke, color, brushSize]);
+  }, [drawSingleStroke]);
 
   // ── Resize canvas to match parent ─────────────────────────────
   useEffect(() => {
@@ -135,63 +149,72 @@ export default function Whiteboard({ socket, roomId, userName }) {
       const rect = canvas.getBoundingClientRect();
       canvas.width  = rect.width;
       canvas.height = rect.height;
-      redrawAll(allStrokes.current, pan, scale, currentShape);
+      redrawAll(allStrokes.current, panRef.current, scaleRef.current, currentShapeRef.current);
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas.parentElement);
     return () => observer.disconnect();
-  }, [redrawAll, pan, scale, currentShape]);
+  }, [redrawAll]);
 
   useEffect(() => {
     redrawAll(allStrokes.current, pan, scale, currentShape);
-  }, [pan, scale, currentShape, redrawAll]);
+  }, [pan, scale, currentShape, color, brushSize, redrawAll]);
 
-  // ── Socket events ─────────────────────────────────────────────
+  // ── Socket events (stable subscription per socket + roomId) ───
   useEffect(() => {
     if (!socket) return;
 
+    const onState = (strokes) => {
+      const list = Array.isArray(strokes) ? strokes : [];
+      setEmpty(!list.length);
+      setWbError('');
+      allStrokes.current = list;
+      redrawAll(list, panRef.current, scaleRef.current, currentShapeRef.current);
+    };
 
-    socket.on('whiteboard-state', (strokes) => {
-      setEmpty(!strokes.length);
-      allStrokes.current = strokes;
-      redrawAll(strokes, pan, scale, currentShape);
-    });
-
-    socket.on('draw-update', (stroke) => {
+    const onDrawUpdate = (stroke) => {
       setEmpty(false);
       allStrokes.current.push(stroke);
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) {
         ctx.save();
-        ctx.translate(pan.x, pan.y);
-        ctx.scale(scale, scale);
+        ctx.translate(panRef.current.x, panRef.current.y);
+        ctx.scale(scaleRef.current, scaleRef.current);
         drawSingleStroke(ctx, stroke);
         ctx.restore();
       }
-    });
+    };
 
-    socket.on('board-cleared', () => {
+    const onCleared = () => {
       setEmpty(true);
+      setWbError('');
       allStrokes.current = [];
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-    });
+    };
+
+    const onWbError = (err) => {
+      setWbError(err?.message || 'Whiteboard save error');
+    };
+
+    socket.on('whiteboard-state', onState);
+    socket.on('draw-update', onDrawUpdate);
+    socket.on('board-cleared', onCleared);
+    socket.on('whiteboard-error', onWbError);
 
     return () => {
-      socket.off('whiteboard-state');
-      socket.off('draw-update');
-      socket.off('board-cleared');
+      socket.off('whiteboard-state', onState);
+      socket.off('draw-update', onDrawUpdate);
+      socket.off('board-cleared', onCleared);
+      socket.off('whiteboard-error', onWbError);
     };
-  }, [socket, roomId, drawSingleStroke, redrawAll, pan, scale, currentShape]);
+  }, [socket, roomId, drawSingleStroke, redrawAll]);
 
   useEffect(() => {
-    if (!socket) return;
-    const refresh = () => socket.emit('get-whiteboard-state', roomId);
-    if (socket.connected) refresh();
-    socket.on('connect', refresh);
-    return () => socket.off('connect', refresh);
-  }, [socket, roomId]);
+    if (!socket || !isJoined) return;
+    socket.emit('get-whiteboard-state', roomId);
+  }, [socket, roomId, isJoined]);
 
   // ── Coordinate helpers ────────────────────────────────────────
   function getPos(e) {
@@ -204,6 +227,17 @@ export default function Whiteboard({ socket, roomId, userName }) {
     return { x: (pos.x - pan.x) / scale, y: (pos.y - pan.y) / scale };
   }
 
+  function emitStrokeEnd(strokeId) {
+    if (!socket) return;
+    socket.emit('stroke-end', { roomId, strokeId }, (ack) => {
+      if (ack?.ok) {
+        setWbError('');
+      } else if (ack?.error) {
+        setWbError(ack.error);
+      }
+    });
+  }
+
   // ── Mouse handlers ────────────────────────────────────────────
   function onMouseDown(e) {
     if (e.target !== canvasRef.current) return;
@@ -214,6 +248,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
       return;
     }
     drawing.current = true;
+    hasStrokeSegments.current = false;
     const strokeId = `s-${userName || 'u'}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
     currentStrokeIdRef.current = strokeId;
 
@@ -234,7 +269,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     if (tool === 'pan') {
       const curr = getPos(e);
       const prev = lastPos.current;
-      setPan(p => ({ x: p.x + (curr.x - prev.x), y: p.y + (curr.y - prev.y) }));
+      setPan((p) => ({ x: p.x + (curr.x - prev.x), y: p.y + (curr.y - prev.y) }));
       lastPos.current = curr;
       return;
     }
@@ -242,7 +277,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     const curr = getVirtualPos(e);
 
     if (SHAPE_TOOLS.includes(tool)) {
-      setCurrentShape(prev => prev ? { ...prev, x1: curr.x, y1: curr.y } : null);
+      setCurrentShape((prev) => (prev ? { ...prev, x1: curr.x, y1: curr.y } : null));
       return;
     }
 
@@ -259,6 +294,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
 
     const newStroke = { x0: prev.x, y0: prev.y, x1: curr.x, y1: curr.y, color: activeColor, size: activeSize, strokeId: currentStrokeIdRef.current, type: 'pen' };
     setEmpty(false);
+    hasStrokeSegments.current = true;
     allStrokes.current.push(newStroke);
     socket.emit('drawing', { roomId, ...newStroke });
     lastPos.current = curr;
@@ -267,19 +303,25 @@ export default function Whiteboard({ socket, roomId, userName }) {
   function onMouseUp() {
     if (!drawing.current) return;
     drawing.current = false;
+    const strokeId = currentStrokeIdRef.current;
 
     if (currentShape) {
       const finalShape = {
         x0: currentShape.x0, y0: currentShape.y0,
         x1: currentShape.x1, y1: currentShape.y1,
         color: color, size: brushSize,
-        strokeId: currentStrokeIdRef.current, type: currentShape.type
+        strokeId, type: currentShape.type
       };
       setEmpty(false);
       allStrokes.current.push(finalShape);
       socket.emit('drawing', { roomId, ...finalShape });
+      emitStrokeEnd(strokeId);
       setCurrentShape(null);
+    } else if (hasStrokeSegments.current) {
+      emitStrokeEnd(strokeId);
     }
+
+    hasStrokeSegments.current = false;
     currentStrokeIdRef.current = null;
   }
 
@@ -302,7 +344,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     const c = canvasRef.current;
     if (!c) return;
     const cx = c.width / 2, cy = c.height / 2, r = ns / scale;
-    setPan(p => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
+    setPan((p) => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
     setScale(ns);
   }
 
@@ -311,7 +353,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
     const c = canvasRef.current;
     if (!c) return;
     const cx = c.width / 2, cy = c.height / 2, r = ns / scale;
-    setPan(p => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
+    setPan((p) => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
     setScale(ns);
   }
 
@@ -346,6 +388,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
       allStrokes.current.push(stroke);
       socket.emit('drawing', { roomId, ...stroke });
     }
+    emitStrokeEnd(strokeId);
     setEmpty(false);
     redrawAll(allStrokes.current, pan, scale);
   }
@@ -360,6 +403,24 @@ export default function Whiteboard({ socket, roomId, userName }) {
         x1: label.x + ctx.measureText(text).width, y1: label.y - 18 }]);
     }
     setLabel(null);
+  }
+
+  function handleUndo() {
+    socket.emit('undo-stroke', roomId, (ack) => {
+      if (ack && !ack.ok && ack.error) {
+        setWbError(ack.error);
+      }
+    });
+  }
+
+  function handleClear() {
+    if (window.confirm('Clear the entire board for everyone?')) {
+      socket.emit('clear-board', roomId, (ack) => {
+        if (ack && !ack.ok && ack.error) {
+          setWbError(ack.error);
+        }
+      });
+    }
   }
 
   const tools = [
@@ -383,8 +444,13 @@ export default function Whiteboard({ socket, roomId, userName }) {
           <SlidersHorizontal size={18} style={{ color }} />
         </button>
       </div>
+      {wbError && (
+        <div className="wb__error" role="alert">
+          ⚠️ {wbError}
+        </div>
+      )}
       <div className="wb__options" data-open={palette}>
-        {PRESET_COLORS.map(c => (
+        {PRESET_COLORS.map((c) => (
           <button key={c} className="wb__color" style={{ background: c }}
             onClick={() => setColor(c)} aria-pressed={color === c} aria-label={'Color ' + c}>
             {color === c && <Check size={13} strokeWidth={3} />}
@@ -392,14 +458,12 @@ export default function Whiteboard({ socket, roomId, userName }) {
         ))}
         <span className="wb__divider" />
         <input aria-label="Brush size" type="range" min="1" max="24" value={brushSize}
-          onChange={e => setBrushSize(Number(e.target.value))} />
+          onChange={(e) => setBrushSize(Number(e.target.value))} />
         <span>{brushSize}px</span>
       </div>
       <div className="wb__actions">
-        <button title="Undo" disabled={empty} onClick={() => socket.emit('undo-stroke', roomId)}><Undo2 /></button>
-        <button title="Clear" disabled={empty} onClick={() => {
-          if (window.confirm('Clear the entire board for everyone?')) socket.emit('clear-board', roomId);
-        }}><Trash2 /></button>
+        <button title="Undo" disabled={empty} onClick={handleUndo}><Undo2 /></button>
+        <button title="Clear" disabled={empty} onClick={handleClear}><Trash2 /></button>
         <button title="Export PNG" onClick={handleExport}><Download /> PNG</button>
       </div>
       {empty && !currentShape && !label && (
@@ -414,7 +478,7 @@ export default function Whiteboard({ socket, roomId, userName }) {
         <form className="wb__label" onSubmit={addLabel}
           style={{ left: Math.min(canvasRef.current.clientWidth - 218, label.x * scale + pan.x), top: Math.max(24, Math.min(canvasRef.current.clientHeight - 30, label.y * scale + pan.y)) }}>
           <input autoFocus name="caption" aria-label="Canvas text" placeholder="Add a label"
-            maxLength={80} onKeyDown={e => { if (e.key === 'Escape') setLabel(null); }} />
+            maxLength={80} onKeyDown={(e) => { if (e.key === 'Escape') setLabel(null); }} />
           <button aria-label="Add label"><Check size={18} /></button>
         </form>
       )}
@@ -434,12 +498,12 @@ export default function Whiteboard({ socket, roomId, userName }) {
         <canvas
           ref={canvasRef}
           className={`wb__canvas ${tool === 'pan' ? 'wb__canvas--grab' : ''}`}
-          onPointerDown={event => {
+          onPointerDown={(event) => {
             if (!event.isPrimary || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             onMouseDown(event);
           }}
-          onPointerMove={event => event.isPrimary && onMouseMove(event)}
+          onPointerMove={(event) => event.isPrimary && onMouseMove(event)}
           onLostPointerCapture={onMouseUp}
           onWheel={handleWheel}
         />

@@ -7,29 +7,45 @@
 
 const mongoose = require('mongoose');
 
+const strokeSchema = new mongoose.Schema(
+  {
+    strokeId: { type: String, trim: true },
+    type:     { type: String, trim: true, default: 'pen' },
+    x0:       { type: Number, required: true },
+    y0:       { type: Number, required: true },
+    x1:       { type: Number, required: true },
+    y1:       { type: Number, required: true },
+    color:    { type: String, default: '#000000' },
+    size:     { type: Number, default: 3 },
+    text:     { type: String }
+  },
+  { _id: true }
+);
+
 // ── Schema Definition ───────────────────────────────────────────────────────
 const roomSchema = new mongoose.Schema(
   {
-    // Unique short room code (e.g. "abc123")
+    // Unique short room code (e.g. "ABC123")
     roomId: {
-      type:     String,
-      required: true,
-      unique:   true,
-      index:    true,
-      trim:     true
+      type:      String,
+      required:  true,
+      unique:    true,
+      index:     true,
+      trim:      true,
+      uppercase: true
     },
 
     // Room metadata
     subject: {
-      type:     String,
-      required: [true, 'Subject is required'],
-      trim:     true,
+      type:      String,
+      required:  [true, 'Subject is required'],
+      trim:      true,
       maxlength: 100
     },
     topic: {
-      type:     String,
-      required: [true, 'Topic is required'],
-      trim:     true,
+      type:      String,
+      required:  [true, 'Topic is required'],
+      trim:      true,
       maxlength: 200
     },
     createdBy: {
@@ -42,12 +58,11 @@ const roomSchema = new mongoose.Schema(
       trim:     true
     },
 
-
     // TTL — MongoDB auto-deletes document when expiresAt < now
     expiresAt: {
-      type:    Date,
+      type:     Date,
       required: true,
-      expires: 0          // TTL index: delete when expiresAt is reached
+      expires:  0          // TTL index: delete when expiresAt is reached
     },
 
     // Embedded sub-documents
@@ -73,8 +88,12 @@ const roomSchema = new mongoose.Schema(
       type:    String,
       default: ''
     },
+    notesVersion: {
+      type:    Number,
+      default: 0
+    },
 
-    // Infinite canvas sticky/formula/text cards
+    // Infinite canvas sticky/formula/text cards (legacy schema preserved)
     cards: [
       {
         id:        { type: String, required: true },
@@ -86,17 +105,12 @@ const roomSchema = new mongoose.Schema(
       }
     ],
 
-    // Whiteboard drawing strokes
-    whiteboardStrokes: [
-      {
-        x0:    Number,
-        y0:    Number,
-        x1:    Number,
-        y1:    Number,
-        color: { type: String, default: '#000000' },
-        size:  { type: Number, default: 3 }
-      }
-    ],
+    // Whiteboard drawing strokes (pen, eraser, shapes, text, diagram cards)
+    whiteboardStrokes: [strokeSchema],
+    whiteboardVersion: {
+      type:    Number,
+      default: 0
+    },
 
     isActive: { type: Boolean, default: true }
   },
@@ -107,12 +121,17 @@ const roomSchema = new mongoose.Schema(
 
 // ── Instance Methods ────────────────────────────────────────────────────────
 roomSchema.methods.isExpired = function () {
-  return this.expiresAt < new Date();
+  return this.expiresAt <= new Date();
 };
 
 // ── Static Methods ──────────────────────────────────────────────────────────
 roomSchema.statics.findByRoomId = function (roomId) {
-  return this.findOne({ roomId, isActive: true });
+  const normalized = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
+  return this.findOne({
+    roomId: normalized,
+    isActive: true,
+    expiresAt: { $gt: new Date() }
+  });
 };
 
 module.exports = mongoose.model('Room', roomSchema);

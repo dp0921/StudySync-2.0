@@ -46,7 +46,7 @@ export default function Auth() {
 
     setSubmitLoading(true);
     try {
-      loginNickname(name);
+      await loginNickname(name);
       navigate('/', { replace: true });
     } catch (err) {
       setFormError(err.message || 'Failed to set display name.');

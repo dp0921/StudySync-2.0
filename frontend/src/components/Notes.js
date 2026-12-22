@@ -1,57 +1,160 @@
 /**
  * StudySync — Notes.js
  * CO5: useEffect, useState, custom hooks; CO1: Debounce, ES6+
- * CO6: Socket.io auto-save sync; PDF export with jsPDF
+ * CO6: Socket.io durable auto-save sync with optimistic concurrency; PDF export with jsPDF
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { jsPDF } from 'jspdf';
 import { NotebookPen, Download, List, ListChecks, ListOrdered, Minus, Plus } from 'lucide-react';
 import './Notes.css';
 
-export default function Notes({ topic, socket, roomId, userName }) {
-  const editor = React.useRef(null);
-  const [fontSize, setFontSize] = useState(16);
-  const [snapshot, setSnapshot]  = useState('');
-  const [saved,     setSaved]    = useState(null); // Date of last save
+function normalizePayload(payload) {
+  if (typeof payload === 'string') {
+    return { notes: payload, version: 0 };
+  }
+  return {
+    notes: typeof payload?.notes === 'string' ? payload.notes : '',
+    version: typeof payload?.version === 'number' ? payload.version : 0
+  };
+}
 
-  // Keep remote snapshots separate from edits queued for broadcast.
-  const [pending, setPending] = useState(null);
+export default function Notes({ topic, socket, roomId, userName, isJoined = true }) {
+  const editor = useRef(null);
+  const [fontSize, setFontSize]   = useState(16);
+  const [snapshot, setSnapshot]   = useState('');
+  const [pending, setPending]     = useState(null);
+  const [loaded, setLoaded]       = useState(false);
+  const [saved, setSaved]         = useState(null);
+  const [saveState, setSaveState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveError, setSaveError] = useState('');
+  const [syncTick, setSyncTick]   = useState(0);
+
+  const serverVersionRef = useRef(0);
+  const pendingRef       = useRef(null);
+  pendingRef.current     = pending;
 
   const content = pending ?? snapshot;
 
   useEffect(() => {
     if (!socket) return;
-    function receive(text) {
-      setSnapshot(text);
+    setLoaded(false);
+    setSaveState('idle');
+    setSaveError('');
+
+    function onSync(payload) {
+      const { notes, version } = normalizePayload(payload);
+      serverVersionRef.current = version;
+      setSnapshot(notes);
+      setLoaded(true);
+      setSaveError('');
+      setSyncTick((t) => t + 1);
     }
-    socket.on('notes-sync', receive);
-    socket.on('notes-updated', receive);
-    socket.emit('get-notes', roomId);
+
+    function onRemoteUpdate(payload) {
+      const { notes, version } = normalizePayload(payload);
+      serverVersionRef.current = version;
+      setSnapshot(notes);
+      setLoaded(true);
+    }
+
+    function onNotesError(err) {
+      setSaveState('error');
+      setSaveError(err?.message || 'Unable to sync notes');
+    }
+
+    socket.on('notes-sync', onSync);
+    socket.on('notes-updated', onRemoteUpdate);
+    socket.on('notes-error', onNotesError);
+
     return () => {
-      socket.off('notes-sync', receive);
-      socket.off('notes-updated', receive);
+      socket.off('notes-sync', onSync);
+      socket.off('notes-updated', onRemoteUpdate);
+      socket.off('notes-error', onNotesError);
     };
   }, [socket, roomId]);
 
   useEffect(() => {
-    if (!socket || pending === null) return;
+    if (!socket || !isJoined) return;
+    socket.emit('get-notes', roomId);
+  }, [socket, roomId, isJoined]);
+
+  useEffect(() => {
+    if (!socket || !loaded || pending === null) return;
+
+    if (!socket.connected) {
+      setSaveState('error');
+      setSaveError('Offline — waiting to reconnect');
+      return;
+    }
+
+    const textToSave = pending;
     const timer = setTimeout(() => {
-      socket.emit('update-notes', { roomId, notes: pending, userName });
-      setSnapshot(pending);
-      setSaved(new Date());
-      setPending(null);
+      if (!socket.connected) {
+        setSaveState('error');
+        setSaveError('Offline — changes not saved');
+        return;
+      }
+
+      setSaveState('saving');
+      setSaveError('');
+
+      socket.emit(
+        'update-notes',
+        {
+          roomId,
+          notes: textToSave,
+          baseVersion: serverVersionRef.current,
+          userName
+        },
+        (ack) => {
+          if (ack?.ok) {
+            serverVersionRef.current = ack.version;
+            setSnapshot(ack.notes);
+            if (pendingRef.current === textToSave) {
+              setPending(null);
+            }
+            setSaved(new Date());
+            setSaveState('saved');
+            setSaveError('');
+            return;
+          }
+
+          if (ack?.stale) {
+            serverVersionRef.current = ack.version ?? serverVersionRef.current;
+            if (typeof ack.notes === 'string') {
+              setSnapshot(ack.notes);
+            }
+            if (pendingRef.current === textToSave) {
+              setPending(null);
+              setSaveState('error');
+              setSaveError('Updated with newer notes from room');
+            } else {
+              // User typed more while save was in flight; trigger retry against updated version
+              setSyncTick((t) => t + 1);
+            }
+            return;
+          }
+
+          setSaveState('error');
+          setSaveError(ack?.error || 'Changes could not be saved');
+        }
+      );
     }, 400);
+
     return () => clearTimeout(timer);
-  }, [pending, socket, roomId, userName]);
+  }, [pending, loaded, socket, roomId, userName, syncTick]);
 
   function handleChange(e) {
+    if (!loaded) return;
     setPending(e.target.value);
-    setSaved(null);
+    setSaveState('idle');
+    setSaveError('');
   }
 
   const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
 
   function addList(kind) {
+    if (!loaded) return;
     const field = editor.current;
     const start = content.lastIndexOf('\n', field.selectionStart - 1) + 1;
     const end = field.selectionEnd;
@@ -61,7 +164,8 @@ export default function Notes({ topic, socket, roomId, userName }) {
       return prefix + line.replace(/^(?:[☐•]|\d+\.) /, '');
     }).join('\n');
     setPending(content.slice(0, start) + updated + content.slice(end));
-    setSaved(null);
+    setSaveState('idle');
+    setSaveError('');
     field.focus();
     requestAnimationFrame(() => field.setSelectionRange(start + updated.length, start + updated.length));
   }
@@ -69,22 +173,18 @@ export default function Notes({ topic, socket, roomId, userName }) {
   function handleExportPDF() {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
-    // Title
     doc.setFontSize(20);
     doc.setFont('helvetica', 'bold');
     doc.text('StudySync Notes', 20, 20);
 
-    // Room info
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100);
     doc.text(`Room: ${roomId}   Exported: ${new Date().toLocaleString()}`, 20, 28);
 
-    // Line
     doc.setDrawColor(180);
     doc.line(20, 32, 190, 32);
 
-    // Content
     doc.setFontSize(12);
     doc.setTextColor(30);
     const lines = doc.splitTextToSize(content || '(no content)', 170);
@@ -102,9 +202,17 @@ export default function Notes({ topic, socket, roomId, userName }) {
         </div>
 
         <div className="notes__actions">
-          {saved && (
+          {saveState === 'saving' && (
+            <span className="notes__saving">Saving…</span>
+          )}
+          {saveState === 'saved' && saved && (
             <span className="notes__saved">
               Saved {saved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          )}
+          {saveState === 'error' && (
+            <span className="notes__error" role="status">
+              {saveError || 'Not saved'}
             </span>
           )}
           <button
@@ -119,9 +227,9 @@ export default function Notes({ topic, socket, roomId, userName }) {
       </div>
 
       <div className="notes__tools" role="group" aria-label="Note tools">
-        <button title="Bullet list" onClick={() => addList('bullet')}><List /></button>
-        <button title="Numbered list" onClick={() => addList('number')}><ListOrdered /></button>
-        <button title="Checklist" onClick={() => addList('task')}><ListChecks /></button>
+        <button title="Bullet list" disabled={!loaded} onClick={() => addList('bullet')}><List /></button>
+        <button title="Numbered list" disabled={!loaded} onClick={() => addList('number')}><ListOrdered /></button>
+        <button title="Checklist" disabled={!loaded} onClick={() => addList('task')}><ListChecks /></button>
         <button title="Decrease font size" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}><Minus /></button>
         <span>{fontSize}px</span>
         <button title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}><Plus /></button>
@@ -136,7 +244,8 @@ export default function Notes({ topic, socket, roomId, userName }) {
         className="notes__editor"
         value={content}
         onChange={handleChange}
-        placeholder="Start writing…"
+        readOnly={!loaded}
+        placeholder={loaded ? 'Start writing…' : 'Loading shared notes…'}
         spellCheck
       />
     </div>

@@ -1,13 +1,13 @@
 /**
  * StudySync — Room.js
- * CO5: React hooks (useState, useEffect, useParams, useLocation), props, component lifecycle
+ * CO5: React hooks (useState, useEffect, useParams), props, component lifecycle
  * Protected session details integrated (SSDLC)
  */
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../hooks/useSocket';
-import { getRoom } from '../utils/api';
+import { getRoom, joinRoom } from '../utils/api';
 import Whiteboard from '../components/Whiteboard';
 import Notes      from '../components/Notes';
 import Chat       from '../components/Chat';
@@ -17,43 +17,66 @@ import './Room.css';
 export default function Room() {
   const { roomId }   = useParams();
   const navigate     = useNavigate();
-  const { user }     = useAuth();
-  
-  // SSDLC: Use the authenticated username from global Auth context
-  const userName     = user?.username || 'Guest';
+  const { user, logout } = useAuth();
 
-  const [roomData, setRoomData] = useState(null);
-  const [loading,  setLoading]  = useState(true);
-  const [error,    setError]    = useState('');
+  const userName = user?.username || 'Guest';
+
+  const [roomData, setRoomData]     = useState(null);
+  const [loading,  setLoading]      = useState(true);
+  const [error,    setError]        = useState('');
   const [copyStatus, setCopyStatus] = useState('');
-  const [mode,     setMode]     = useState('split');
+  const [mode,     setMode]         = useState('split');
 
-  // CO6: WebSocket hook (withCredentials session passed inside useSocket)
-  const { socket, participants, isConnected } = useSocket(roomId, userName);
-
-  // CO5: useEffect — fetch room on mount
+  // Verify/establish room membership on mount (supports direct /room/:roomId links)
   useEffect(() => {
     let cancelled = false;
-    async function fetchRoom() {
+    setLoading(true);
+    setError('');
+    setRoomData(null);
+
+    async function fetchOrJoinRoom() {
       try {
         const res = await getRoom(roomId);
         if (!cancelled) setRoomData(res.data);
       } catch (err) {
+        if (err.status === 401) {
+          await logout();
+          if (!cancelled) navigate('/auth', { replace: true });
+          return;
+        }
+        if (err.status === 403 || err.code === 'NOT_A_MEMBER') {
+          try {
+            await joinRoom(roomId);
+            const joinedRes = await getRoom(roomId);
+            if (!cancelled) setRoomData(joinedRes.data);
+            return;
+          } catch (joinErr) {
+            if (!cancelled) setError(joinErr.message);
+            return;
+          }
+        }
         if (!cancelled) setError(err.message);
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
-    fetchRoom();
+
+    fetchOrJoinRoom();
     return () => { cancelled = true; };
-  }, [roomId]);
+  }, [roomId, logout, navigate]);
+
+  const membershipReady = !loading && !error && Boolean(roomData);
+  const { socket, participants, isConnected, isJoined, joinError } = useSocket(
+    roomId,
+    user?.token,
+    membershipReady
+  );
 
   function handleLeave() {
     socket?.emit('leave-room', { roomId });
     navigate('/');
   }
 
-  // ── Copy room ID to clipboard
   async function handleCopyId() {
     try {
       await navigator.clipboard.writeText(roomId);
@@ -76,10 +99,10 @@ export default function Room() {
     </div>
   );
 
-  if (error) return (
+  if (error || joinError) return (
     <div className="room-error">
-      <h2>⚠️ {error}</h2>
-      <p>The space you requested might have expired or does not exist.</p>
+      <h2>⚠️ {error || joinError}</h2>
+      <p>The space you requested might have expired, does not exist, or access was denied.</p>
       <button className="btn-primary" onClick={() => navigate('/')}>← Return to Dashboard</button>
     </div>
   );
@@ -103,10 +126,9 @@ export default function Room() {
           ))}
         </div>
         <div className="room__actions">
-          <span role="status" className={isConnected ? 'online' : ''} title={isConnected ? 'Connected' : 'Connecting…'}>
-            {isConnected ? 'Connected' : 'Connecting…'}
+          <span role="status" className={isConnected && isJoined ? 'online' : ''} title={isConnected && isJoined ? 'Connected' : 'Connecting…'}>
+            {isConnected && isJoined ? 'Connected' : 'Connecting…'}
           </span>
-          {/* Room roster */}
           {participants.length > 0 && (
             <details className="room__participants">
               <summary><Users size={16} /> People ({participants.length})</summary>
@@ -140,17 +162,16 @@ export default function Room() {
           {socket && (
             <>
               <div className="room__doc" hidden={mode === 'canvas'}>
-                <Notes topic={roomData?.topic} key={roomId} socket={socket} roomId={roomId} userName={userName} />
+                <Notes topic={roomData?.topic} key={roomId} socket={socket} roomId={roomId} userName={userName} isJoined={isJoined} />
               </div>
               <div className="room__board" hidden={mode === 'doc'}>
-                <Whiteboard socket={socket} roomId={roomId} userName={userName} />
+                <Whiteboard socket={socket} roomId={roomId} userName={userName} isJoined={isJoined} />
               </div>
             </>
           )}
         </main>
-        {socket && <Chat socket={socket} roomId={roomId} userName={userName} />}
+        {socket && <Chat socket={socket} roomId={roomId} userName={userName} isJoined={isJoined} />}
       </div>
-
 
     </div>
   );

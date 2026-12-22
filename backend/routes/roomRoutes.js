@@ -1,237 +1,161 @@
 /**
  * StudySync — roomRoutes.js
  * CO3: RESTful API with Express.js — routing, middleware, HTTP methods, URL params
- * CO4: MongoDB — Room CRUD
- * Secure Room management (SSDLC)
+ * CO4: MongoDB — Room CRUD with server-side membership enforcement
  */
 
 'use strict';
 
 const express = require('express');
-const router  = express.Router();
+const router = express.Router();
 const { nanoid } = require('nanoid');
 const { authMiddleware } = require('../middleware/authMiddleware');
-const { validateRoom } = require('../middleware/validators');
+const { validateRoom, isValidRoomId } = require('../middleware/validators');
+const roomPersistence = require('../services/roomPersistence');
 
-// Try to use MongoDB Room model; fall back to in-memory store if DB is down
-let Room;
-try {
-  Room = require('../models/Room');
-} catch (_) {
-  Room = null;
+function handleRouteError(res, err, fallbackMessage) {
+  if (err instanceof roomPersistence.PersistenceUnavailableError) {
+    return res.status(503).json({
+      success: false,
+      message: err.message
+    });
+  }
+  console.error('Room route error:', err.name || 'Error');
+  return res.status(500).json({
+    success: false,
+    message: fallbackMessage || 'Internal server error'
+  });
 }
 
-// ── In-memory store (fallback / demo mode) ──────────────────────────────────
-const memRooms = new Map();      // roomId → room object
-
-function memCreate({ roomId, subject, topic, createdBy, creatorName, expiresAt }) {
-  const room = {
-    roomId, subject, topic, createdBy, creatorName,
-    expiresAt, participants: [], messages: [], isActive: true
-  };
-  memRooms.set(roomId, room);
-  return room;
-}
-
-function memFind(roomId) {
-  return memRooms.get(roomId) || null;
-}
-
-// ── Helper: check Mongoose connection ──────────────────────────────────────
-function dbReady() {
-  try {
-    const mongoose = require('mongoose');
-    return mongoose.connection.readyState === 1 && Room;
-  } catch (_) { return false; }
-}
-
-// ── GET /api/my-rooms — Get rooms created by the current user ───────────────
+// ── GET /api/my-rooms — Get active rooms created by the current user ────────
 router.get('/my-rooms', authMiddleware, async (req, res) => {
   try {
-    if (dbReady()) {
-      const rooms = await Room.find({ createdBy: req.user._id, isActive: true }).sort({ createdAt: -1 });
-      return res.status(200).json({
-        success: true,
-        data: rooms.map(room => ({
-          roomId: room.roomId,
-          subject: room.subject,
-          topic: room.topic,
-          createdAt: room.createdAt,
-          expiresAt: room.expiresAt,
-          participantCount: room.participants.length
-        }))
-      });
-    } else {
-      const roomsList = [];
-      memRooms.forEach(room => {
-        if (room.createdBy === req.user._id.toString() && room.isActive) {
-          roomsList.push(room);
-        }
-      });
-      return res.status(200).json({
-        success: true,
-        data: roomsList
-      });
-    }
+    const rooms = await roomPersistence.listUserRooms(req.user._id);
+    return res.status(200).json({
+      success: true,
+      data: rooms
+    });
   } catch (err) {
-    console.error('GET my-rooms error:', err.message);
-    return res.status(500).json({ success: false, message: 'Failed to retrieve your rooms.' });
+    return handleRouteError(res, err, 'Failed to retrieve your rooms.');
   }
 });
 
-// ── POST /api/create — Create a new study room (Protected) ─────────────────
+// ── POST /api/create — Create a new study room ──────────────────────────────
 router.post('/create', authMiddleware, validateRoom, async (req, res) => {
   try {
     const { subject, topic } = req.body;
-    const roomId    = nanoid(6).toUpperCase();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours expiry
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     const creatorId = req.user._id;
     const creatorName = req.user.username;
 
-    let room;
-
-    if (dbReady()) {
-      // MongoDB available — persist to DB (CO4)
-      room = await Room.create({
-        roomId,
-        subject,
-        topic,
-        createdBy: creatorId,
-        creatorName: creatorName,
-        expiresAt,
-        participants: [{
-          user: creatorId,
-          userName: creatorName,
-          joinedAt: new Date()
-        }]
-      });
-    } else {
-      // Fallback: in-memory only (demo mode)
-      console.warn('⚠️  MongoDB not connected — using in-memory store');
-      room = memCreate({
-        roomId,
-        subject,
-        topic,
-        createdBy: creatorId.toString(),
-        creatorName: creatorName,
-        expiresAt
-      });
+    let room = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const roomId = nanoid(6).toUpperCase();
+      try {
+        room = await roomPersistence.createRoom({
+          roomId,
+          subject,
+          topic,
+          createdBy: creatorId,
+          creatorName,
+          expiresAt
+        });
+        break;
+      } catch (err) {
+        if (err && err.code === 11000 && attempt < 2) continue;
+        throw err;
+      }
     }
 
     return res.status(201).json({
       success: true,
       message: 'Room created successfully',
       data: {
-        roomId:    room.roomId,
-        subject:   room.subject,
-        topic:     room.topic,
-        creatorName: creatorName,
+        roomId: room.roomId,
+        subject: room.subject,
+        topic: room.topic,
+        creatorName: room.creatorName,
         expiresAt: room.expiresAt
       }
     });
   } catch (err) {
-    console.error('CREATE room error:', err.message);
-    return res.status(500).json({ success: false, message: 'Internal server error' });
+    return handleRouteError(res, err, 'Failed to create room.');
   }
 });
 
-// ── POST /api/join/:roomId — Join an existing room (Protected) ──────────────
+// ── POST /api/join/:roomId — Join an existing active room ───────────────────
 router.post('/join/:roomId', authMiddleware, async (req, res) => {
   try {
-    const { roomId } = req.params;
-    const joinerId   = req.user._id;
-    const joinerName = req.user.username;
-
-    let room;
-
-    if (dbReady()) {
-      room = await Room.findOne({ roomId, isActive: true });
-    } else {
-      room = memFind(roomId);
+    const roomId = roomPersistence.normalizeRoomId(req.params.roomId);
+    if (!isValidRoomId(roomId)) {
+      return res.status(400).json({ success: false, message: 'Invalid room ID format' });
     }
+
+    const room = await roomPersistence.joinRoom({
+      roomId,
+      userId: req.user._id,
+      userName: req.user.username
+    });
 
     if (!room) {
       return res.status(404).json({ success: false, message: 'Room not found or expired' });
-    }
-
-    // Add participant (avoid duplicates by user ID)
-    if (dbReady()) {
-      const alreadyJoined = room.participants.some(
-        p => p.user && p.user.toString() === joinerId.toString()
-      );
-      if (!alreadyJoined) {
-        room.participants.push({
-          user: joinerId,
-          userName: joinerName,
-          joinedAt: new Date()
-        });
-        await room.save();
-      }
-    } else {
-      // In-memory fallback
-      const alreadyJoined = room.participants.some(p => p.user === joinerId.toString());
-      if (!alreadyJoined) {
-        room.participants.push({
-          user: joinerId.toString(),
-          userName: joinerName,
-          joinedAt: new Date()
-        });
-      }
     }
 
     return res.status(200).json({
       success: true,
       message: 'Room joined successfully',
       data: {
-        roomId:           room.roomId,
-        subject:          room.subject,
-        topic:            room.topic,
+        roomId: room.roomId,
+        subject: room.subject,
+        topic: room.topic,
         participantCount: (room.participants || []).length,
-        joinedAs:         joinerName
+        joinedAs: req.user.username
       }
     });
   } catch (err) {
-    console.error('JOIN room error:', err.message);
-    return res.status(500).json({ success: false, message: 'Internal server error' });
+    return handleRouteError(res, err, 'Failed to join room.');
   }
 });
 
-// ── GET /api/:roomId — Get room details (Protected) ─────────────────────────
+// ── GET /api/:roomId — Get active room details (members only) ───────────────
 router.get('/:roomId', authMiddleware, async (req, res) => {
   try {
-    const { roomId } = req.params;
-
-    let room;
-
-    if (dbReady()) {
-      room = await Room.findOne({ roomId, isActive: true });
-    } else {
-      room = memFind(roomId);
+    const roomId = roomPersistence.normalizeRoomId(req.params.roomId);
+    if (!isValidRoomId(roomId)) {
+      return res.status(400).json({ success: false, message: 'Invalid room ID format' });
     }
 
-    if (!room) {
-      return res.status(404).json({ success: false, message: 'Room not found' });
+    const access = await roomPersistence.checkRoomAccess(roomId, req.user._id);
+    if (access.status === 'not_found') {
+      return res.status(404).json({ success: false, message: 'Room not found or expired' });
+    }
+    if (access.status === 'forbidden') {
+      return res.status(403).json({
+        success: false,
+        code: 'NOT_A_MEMBER',
+        message: 'Join this room first to view its details.'
+      });
     }
 
+    const room = access.room;
     return res.status(200).json({
       success: true,
       data: {
-        roomId:           room.roomId,
-        subject:          room.subject,
-        topic:            room.topic,
-        creatorName:      room.creatorName || 'Unknown',
-        expiresAt:        room.expiresAt,
-        participants:     (room.participants || []).map(p => ({
+        roomId: room.roomId,
+        subject: room.subject,
+        topic: room.topic,
+        creatorName: room.creatorName || 'Unknown',
+        expiresAt: room.expiresAt,
+        participants: (room.participants || []).map((p) => ({
           userName: p.userName,
           joinedAt: p.joinedAt
         })),
         participantCount: (room.participants || []).length,
-        messageCount:     (room.messages || []).length
+        messageCount: (room.messages || []).length
       }
     });
   } catch (err) {
-    console.error('GET room error:', err.message);
-    return res.status(500).json({ success: false, message: 'Internal server error' });
+    return handleRouteError(res, err, 'Failed to fetch room details.');
   }
 });
 

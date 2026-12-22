@@ -17,6 +17,25 @@ function escapeHTML(str) {
     .replace(/\//g, '&#x2F;');
 }
 
+function validateDisplayName(raw) {
+  if (typeof raw !== 'string') {
+    return { valid: false, message: 'Display name is required.' };
+  }
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (trimmed.length < 3 || trimmed.length > 20) {
+    return { valid: false, message: 'Display name must be between 3 and 20 characters.' };
+  }
+  // Allow letters, numbers, spaces, underscore, dot, hyphen; reject HTML tags & control chars
+  if (/[\x00-\x1f\x7f<>]/.test(trimmed)) {
+    return { valid: false, message: 'Display name contains invalid characters.' };
+  }
+  return { valid: true, value: trimmed };
+}
+
+function isValidRoomId(roomId) {
+  return typeof roomId === 'string' && /^[A-Z0-9_-]{4,16}$/.test(roomId);
+}
+
 // Validator for registration
 function validateRegister(req, res, next) {
   let { username, email, password } = req.body;
@@ -28,7 +47,6 @@ function validateRegister(req, res, next) {
   username = username.trim();
   email = email.trim().toLowerCase();
 
-  // Validate Username
   const usernameRegex = /^[a-zA-Z0-9_]{3,30}$/;
   if (!usernameRegex.test(username)) {
     return res.status(400).json({
@@ -37,7 +55,6 @@ function validateRegister(req, res, next) {
     });
   }
 
-  // Validate Email
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(email)) {
     return res.status(400).json({
@@ -46,7 +63,6 @@ function validateRegister(req, res, next) {
     });
   }
 
-  // Validate Password
   if (password.length < 8) {
     return res.status(400).json({
       success: false,
@@ -54,10 +70,9 @@ function validateRegister(req, res, next) {
     });
   }
 
-  // Sanitize username (just in case, although regex restricts it)
   req.body.username = escapeHTML(username);
   req.body.email = email;
-  req.body.password = password; // Hashed later in model pre-save hook
+  req.body.password = password;
 
   next();
 }
@@ -115,8 +130,15 @@ function validateRoom(req, res, next) {
     });
   }
 
-  req.body.subject = escapeHTML(subject);
-  req.body.topic = escapeHTML(topic);
+  if (/[\x00-\x1f\x7f<>]/.test(subject) || /[\x00-\x1f\x7f<>]/.test(topic)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Subject and topic contain invalid characters.'
+    });
+  }
+
+  req.body.subject = subject;
+  req.body.topic = topic;
 
   next();
 }
@@ -125,5 +147,7 @@ module.exports = {
   validateRegister,
   validateLogin,
   validateRoom,
+  validateDisplayName,
+  isValidRoomId,
   escapeHTML
 };

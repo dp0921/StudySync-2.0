@@ -16,46 +16,69 @@ const cors         = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet       = require('helmet');
 const rateLimit    = require('express-rate-limit');
-require('dotenv').config();
+if (process.env.SKIP_DOTENV !== '1') {
+  require('dotenv').config();
+}
 
-const { verifyToken } = require('./middleware/authMiddleware');
-const User = require('./models/User');
+const roomPersistence   = require('./services/roomPersistence');
+const whiteboardHandler = require('./socket/whiteboardHandler');
+const { verifyToken, extractTokenFromSocket } = require('./middleware/authMiddleware');
 
 // ── 2. Express + HTTP server ────────────────────────────────────────────────
 const app    = express();
 const server = http.createServer(app);
 
-// ── 3. CORS origins (supports comma-separated FRONTEND_URL) ─────────────────
-const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
-  .split(',')
-  .map(s => s.trim());
+if (process.env.NODE_ENV === 'production' || process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
+
+// ── 3. Strict CORS origins (supports comma-separated FRONTEND_URL) ──────────
+function parseAllowedOrigins() {
+  const raw = process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000');
+  return raw
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => s && s !== '*');
+}
+
+const allowedOrigins = parseAllowedOrigins();
+
+function checkOrigin(origin, callback) {
+  if (!origin) {
+    return callback(null, true);
+  }
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedOrigins.includes(normalized)) {
+    return callback(null, true);
+  }
+  const err = new Error('Origin not allowed by CORS');
+  err.statusCode = 403;
+  return callback(err);
+}
 
 // ── 4. Security Middlewares (SSDLC) ─────────────────────────────────────────
-// Helmet security headers (configured to allow WebSockets and styles)
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      connectSrc: ["'self'", "http://localhost:5001", "ws://localhost:5001", "wss://*", "https://*"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      connectSrc: ["'self'", ...allowedOrigins, "wss://*", "https://*"],
+      scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:"],
+      imgSrc: ["'self'", "data:", "blob:"]
     }
   }
 }));
 
-// Cookie Parser for HttpOnly cookies
 app.use(cookieParser());
 
-// CORS configuration supporting credentials
 app.use(cors({
-  origin: allowedOrigins,
+  origin: checkOrigin,
   credentials: true
 }));
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '512kb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 // Request logger middleware (sanitized outputs)
 app.use((req, _res, next) => {
@@ -66,68 +89,59 @@ app.use((req, _res, next) => {
 
 // ── 5. Rate Limiters (SSDLC: Brute force & DDoS mitigation) ────────────────
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 mins
-  max: 100, // max 100 requests per window
+  windowMs: 15 * 60 * 1000,
+  max: 30,
   message: { success: false, message: 'Too many authentication attempts. Please try again in 15 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+const roomMutationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: { success: false, message: 'Too many room requests. Please try again shortly.' },
   standardHeaders: true,
   legacyHeaders: false
 });
 
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 1000, // max 1000 requests per 15 mins
+  max: 600,
   message: { success: false, message: 'Too many requests. Please slow down.' },
   standardHeaders: true,
   legacyHeaders: false
 });
 
 app.use('/api/', generalLimiter);
+app.use('/api/auth/guest', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/login', authLimiter);
+app.use('/api/create', roomMutationLimiter);
+app.use('/api/join', roomMutationLimiter);
 
-// ── 6. MongoDB connection (CO4: NoSQL database) ─────────────────────────────
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => console.log('✅ MongoDB Connected'))
-  .catch(err => {
-    console.error('⚠️  MongoDB connection failed (running in-memory mode):', err.message);
-  });
-
-// ── 7. Socket.io (CO2: event-driven real-time communication) ───────────────
+// ── 6. Socket.io (CO2: event-driven real-time communication) ───────────────
 const io = new Server(server, {
+  maxHttpBufferSize: 1e6,
   cors: {
-    origin: allowedOrigins,
+    origin: checkOrigin,
     methods: ['GET', 'POST'],
     credentials: true
   }
 });
 
-// Helper to parse cookie headers manually (avoiding extra socket dependencies)
-function parseCookies(cookieHeader) {
-  if (!cookieHeader) return {};
-  const cookies = {};
-  cookieHeader.split(';').forEach(cookie => {
-    const parts = cookie.split('=');
-    const name = parts[0].trim();
-    const val = parts.slice(1).join('=');
-    cookies[name] = decodeURIComponent(val);
-  });
-  return cookies;
-}
-
-// Socket.io handshake middleware
-io.use(async (socket, next) => {
-  try {
-    // Read username directly from handshake auth or query params
-    const username = socket.handshake.auth?.username || socket.handshake.query?.username || 'Guest';
-    socket.data.userId = username;
-    socket.data.username = username;
-    next();
-  } catch (err) {
-    return next(new Error('Authentication error: ' + err.message));
+// Socket.io handshake middleware — requires valid signed guest/session JWT
+io.use((socket, next) => {
+  const token = extractTokenFromSocket(socket);
+  const payload = verifyToken(token);
+  if (!payload) {
+    return next(new Error('Authentication required'));
   }
+  socket.data.userId = payload.sub;
+  socket.data.username = payload.username;
+  return next();
 });
 
-// ── 8. Routes (CO3: RESTful API) ───────────────────────────────────────────
+// ── 7. Routes (CO3: RESTful API) ───────────────────────────────────────────
 const authRoutes = require('./routes/authRoutes');
 const roomRoutes = require('./routes/roomRoutes');
 
@@ -139,37 +153,119 @@ app.get('/', (_req, res) => {
   });
 });
 
+app.get('/api/health', (_req, res) => {
+  const storageMode = roomPersistence.getStorageMode();
+  const dbConnected = roomPersistence.isDbConnected();
+  const healthy = storageMode === 'memory' || dbConnected;
+  res.status(healthy ? 200 : 503).json({
+    success: healthy,
+    status: healthy ? 'ok' : 'degraded',
+    storageMode,
+    dbConnected
+  });
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api', roomRoutes);
 
-// ── 9. Socket.io handlers (CO2: event-driven architecture) ─────────────────
+// ── 8. Socket.io handlers (CO2: event-driven architecture) ─────────────────
 const socketHandler = require('./socket/socketHandler');
 socketHandler(io);
 console.log('✅ Socket.io handlers registered');
 
-// ── 10. 404 handler ────────────────────────────────────────────────────────
+// ── 9. 404 handler ─────────────────────────────────────────────────────────
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
 });
 
-// ── 11. Global error handler (CO3: error handling middleware) ───────────────
+// ── 10. Global error handler ───────────────────────────────────────────────
 app.use((err, _req, res, _next) => {
-  console.error('❌ Unhandled error:', err.stack);
+  const statusCode = err.statusCode || err.status || 500;
+  if (statusCode >= 500) {
+    console.error('❌ Unhandled error:', err.name || 'Error');
+  }
   const isDev = process.env.NODE_ENV === 'development';
-  res.status(500).json({ 
-    success: false, 
-    message: isDev ? err.message : 'Internal server error' 
+  res.status(statusCode).json({
+    success: false,
+    message: statusCode < 500 || isDev ? err.message : 'Internal server error'
   });
 });
 
-// ── 12. Start server ────────────────────────────────────────────────────────
-const PORT = process.env.PORT || 5001;
-server.listen(PORT, () => {
-  console.log(`🚀 StudySync server running → http://localhost:${PORT}`);
-});
+// ── 11. Database connection & server startup ───────────────────────────────
+async function startServer() {
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 16) {
+      console.error('❌ JWT_SECRET (min 16 characters) is required in production.');
+      process.exit(1);
+    }
+    if (allowedOrigins.length === 0) {
+      console.error('❌ FRONTEND_URL is required in production to restrict allowed CORS origins.');
+      process.exit(1);
+    }
+  }
 
-// ── 13. Graceful shutdown ───────────────────────────────────────────────────
-process.on('SIGTERM', () => {
-  console.log('⏹  SIGTERM received — closing server');
-  server.close(() => mongoose.connection.close());
-});
+  const storageMode = roomPersistence.getStorageMode();
+
+  if (storageMode === 'mongodb') {
+    if (!process.env.MONGO_URI || !process.env.MONGO_URI.trim()) {
+      console.error('❌ MONGO_URI is required in mongodb/production mode. Refusing to fall back to temporary memory.');
+      process.exit(1);
+    }
+
+    mongoose.connection.on('disconnected', () => {
+      console.error('❌ MongoDB disconnected — persistence unavailable until reconnected.');
+    });
+    mongoose.connection.on('reconnected', () => {
+      console.log('✅ MongoDB reconnected');
+    });
+
+    try {
+      await mongoose.connect(process.env.MONGO_URI, {
+        serverSelectionTimeoutMS: 10000
+      });
+      console.log('✅ MongoDB Connected');
+    } catch (err) {
+      console.error(`❌ MongoDB connection failed (${err.name || 'ConnectionError'}). Refusing to fall back to temporary memory.`);
+      process.exit(1);
+    }
+  } else {
+    console.warn('⚠️  Running in explicit non-production IN-MEMORY mode (data is temporary).');
+  }
+
+  const PORT = process.env.PORT || 5001;
+  await new Promise((resolve) => {
+    server.listen(PORT, () => {
+      console.log(`🚀 StudySync server running → http://localhost:${PORT}`);
+      resolve();
+    });
+  });
+}
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`⏹  ${signal} received — flushing buffers and closing server`);
+  try {
+    await whiteboardHandler.flushAllRooms();
+  } catch (_) {}
+  io.close();
+  if (typeof server.closeAllConnections === 'function') {
+    server.closeAllConnections();
+  }
+  server.close(async () => {
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close().catch(() => {});
+    }
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, server, io, startServer };

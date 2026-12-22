@@ -6,41 +6,50 @@ import React, { useState, useEffect, useRef } from 'react';
 import { MessageCircle, ChevronRight } from 'lucide-react';
 import './Chat.css';
 
-export default function Chat({ socket, roomId, userName }) {
-  const [messages,    setMessages  ] = useState([]);
-  const [input,       setInput     ] = useState('');
-  const [typingUsers, setTypingUsers] = useState(new Set());
-  const [isTyping,    setIsTyping  ] = useState(false);
-  const [collapsed,   setCollapsed ] = useState(true);
-  const [unread,      setUnread    ] = useState(0);
+export default function Chat({ socket, roomId, userName, isJoined = true }) {
+  const [messages,    setMessages   ] = useState([]);
+  const [input,       setInput      ] = useState('');
+  const [typingUsers, setTypingUsers ] = useState(new Set());
+  const [isTyping,    setIsTyping   ] = useState(false);
+  const [collapsed,   setCollapsed  ] = useState(true);
+  const [unread,      setUnread     ] = useState(0);
+  const [chatError,   setChatError  ] = useState('');
 
-  const bottomRef   = useRef(null);
-  const typingTimer = useRef(null);
+  const bottomRef    = useRef(null);
+  const typingTimer  = useRef(null);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
 
-  // CO6: Socket events
+  // CO6: Socket events (stable subscription per socket + roomId)
   useEffect(() => {
     if (!socket) return;
 
-    socket.emit('get-chat-history', roomId);
-
     const onHistory = (hist) => {
-      setMessages(hist);
+      setMessages(Array.isArray(hist) ? hist : []);
+      setChatError('');
     };
 
     const onReceive = (msg) => {
-      setMessages(prev => [...prev, msg]);
-      // Track unread when collapsed
-      if (collapsed) {
-        setUnread(prev => prev + 1);
+      setChatError('');
+      setMessages((prev) => {
+        if (msg?.id && prev.some((m) => m.id === msg.id)) return prev;
+        return [...prev, msg];
+      });
+      if (collapsedRef.current) {
+        setUnread((prev) => prev + 1);
       }
     };
 
+    const onChatError = (err) => {
+      setChatError(err?.message || 'Chat unavailable');
+    };
+
     const onTyping = (user) => {
-      setTypingUsers(prev => new Set([...prev, user]));
+      setTypingUsers((prev) => new Set([...prev, user]));
     };
 
     const onStopTyping = (user) => {
-      setTypingUsers(prev => {
+      setTypingUsers((prev) => {
         const s = new Set(prev);
         s.delete(user);
         return s;
@@ -49,16 +58,23 @@ export default function Chat({ socket, roomId, userName }) {
 
     socket.on('chat-history', onHistory);
     socket.on('receive-message', onReceive);
+    socket.on('chat-error', onChatError);
     socket.on('user-typing', onTyping);
     socket.on('user-stopped-typing', onStopTyping);
 
     return () => {
       socket.off('chat-history', onHistory);
       socket.off('receive-message', onReceive);
+      socket.off('chat-error', onChatError);
       socket.off('user-typing', onTyping);
       socket.off('user-stopped-typing', onStopTyping);
     };
-  }, [socket, roomId, collapsed]);
+  }, [socket, roomId]);
+
+  useEffect(() => {
+    if (!socket || !isJoined) return;
+    socket.emit('get-chat-history', roomId);
+  }, [socket, roomId, isJoined]);
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -66,10 +82,9 @@ export default function Chat({ socket, roomId, userName }) {
     if (list && !collapsed) list.scrollTop = list.scrollHeight;
   }, [messages, typingUsers, collapsed]);
 
-  // Clear unread when expanding
   function toggleChat() {
-    setCollapsed(prev => {
-      if (prev) setUnread(0); // opening: clear unread
+    setCollapsed((prev) => {
+      if (prev) setUnread(0);
       return !prev;
     });
   }
@@ -92,11 +107,18 @@ export default function Chat({ socket, roomId, userName }) {
     e.preventDefault();
     const text = input.trim();
     if (!text) return;
-    socket.emit('send-message', { roomId, message: { userName, message: text } });
+    setChatError('');
     setInput('');
     setIsTyping(false);
     socket.emit('typing-stop', { roomId, userName });
     clearTimeout(typingTimer.current);
+
+    socket.emit('send-message', { roomId, message: { userName, message: text } }, (ack) => {
+      if (ack && !ack.ok) {
+        setChatError(ack.error || 'Message could not be sent');
+        setInput((curr) => curr || text);
+      }
+    });
   }
 
   function handleKeyDown(e) {
@@ -110,7 +132,6 @@ export default function Chat({ socket, roomId, userName }) {
 
   return (
     <div className={`chat-wrapper ${collapsed ? 'chat-wrapper--collapsed' : ''}`}>
-      {/* Toggle button — always visible */}
       <button
         className="chat__toggle"
         onClick={toggleChat}
@@ -132,7 +153,12 @@ export default function Chat({ socket, roomId, userName }) {
         </div>
 
         <div className="chat__messages">
-          {messages.length === 0 && (
+          {chatError && (
+            <div className="chat__empty" role="alert">
+              ⚠️ {chatError}
+            </div>
+          )}
+          {messages.length === 0 && !chatError && (
             <div className="chat__empty">
               No messages yet. Start the conversation!
             </div>

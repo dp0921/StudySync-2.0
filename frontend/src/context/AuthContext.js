@@ -1,57 +1,100 @@
 /**
  * StudySync — AuthContext.js
- * Session state manager for authenticated user context
+ * Signed guest-session state manager
  */
 
 import React, { createContext, useState, useEffect, useContext } from 'react';
+import { createGuestSession, getMe, logoutUser, getStoredToken } from '../utils/api';
 
 const AuthContext = createContext(null);
+
+function clearLocalSession() {
+  localStorage.removeItem('studysync_user');
+  localStorage.removeItem('studysync_token');
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser]       = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState('');
 
-  // ── Session Auto-Check on Mount (SSDLC: Secure state initialization) ─────
   useEffect(() => {
-    function checkSession() {
-      try {
-        const userJson = localStorage.getItem('studysync_user');
-        if (userJson) {
-          setUser(JSON.parse(userJson));
+    let cancelled = false;
+    async function checkSession() {
+      const token = getStoredToken();
+      if (!token) {
+        clearLocalSession();
+        if (!cancelled) {
+          setUser(null);
+          setLoading(false);
         }
-      } catch (_) {
-        setUser(null);
+        return;
+      }
+
+      try {
+        const res = await getMe();
+        if (!cancelled && res?.success && res?.data) {
+          const verifiedUser = { ...res.data, token };
+          localStorage.setItem('studysync_user', JSON.stringify(verifiedUser));
+          setUser(verifiedUser);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (err.status === 401) {
+            clearLocalSession();
+            setUser(null);
+          } else {
+            // Preserve local session if backend is temporarily unreachable
+            try {
+              const saved = JSON.parse(localStorage.getItem('studysync_user') || 'null');
+              setUser(saved && saved.token ? saved : null);
+            } catch (_) {
+              setUser(null);
+            }
+          }
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
+
     checkSession();
+    return () => { cancelled = true; };
   }, []);
 
-  const loginNickname = (nickname) => {
+  const loginNickname = async (nickname) => {
     setError('');
-    const mockUser = {
-      id:       nickname,
-      username: nickname,
-      email:    `${nickname}@studysync.local`,
-      createdAt: new Date().toISOString()
-    };
-    localStorage.setItem('studysync_user', JSON.stringify(mockUser));
-    setUser(mockUser);
-    return mockUser;
+    try {
+      const res = await createGuestSession(nickname);
+      const token = res?.data?.token;
+      const profile = res?.data?.user;
+      if (!token || !profile) {
+        throw new Error('Invalid session response from server');
+      }
+      const sessionUser = { ...profile, token };
+      localStorage.setItem('studysync_token', token);
+      localStorage.setItem('studysync_user', JSON.stringify(sessionUser));
+      setUser(sessionUser);
+      return sessionUser;
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    }
   };
 
-  const login = async (emailOrUsername, password) => {
+  const login = async (emailOrUsername) => {
     return loginNickname(emailOrUsername);
   };
 
-  const register = async (username, email, password) => {
+  const register = async (username) => {
     return loginNickname(username);
   };
 
   const logout = async () => {
-    localStorage.removeItem('studysync_user');
+    try {
+      await logoutUser();
+    } catch (_) {}
+    clearLocalSession();
     setUser(null);
   };
 
@@ -66,7 +109,7 @@ export function AuthProvider({ children }) {
     loginNickname,
     logout,
     clearError,
-    isAuthenticated: !!user
+    isAuthenticated: !!user?.token
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
