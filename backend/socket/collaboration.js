@@ -46,6 +46,7 @@ function attach(io,socket) {
     else editors.delete(String(target.user));
     if (!await saveCollaboration(id,{restricted:true,editors:[...editors]}))
       return ack({ok:false,error:'Room expired'});
+    console.info(JSON.stringify({event:'role-change',role:p.role,actorRole:'owner',at:new Date().toISOString()}));
     await publish(io,id);
     ack({ok:true});
   });

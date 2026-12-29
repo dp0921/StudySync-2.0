@@ -39,15 +39,9 @@ const userSchema = new mongoose.Schema(
 );
 
 // ── Password Hashing Hook (SSDLC: Secure Password Storage) ────────────────
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
-  try {
-    const salt = await bcrypt.genSalt(12); // Work factor 12 (Secure against modern cracking)
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (err) {
-    next(err);
-  }
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
+  this.password = await bcrypt.hash(this.password, 12);
 });
 
 // ── Password Verification Method ──────────────────────────────────────────

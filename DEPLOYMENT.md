@@ -6,6 +6,8 @@
 
 ## Phase 1 decision · default provider domains
 
+Use Node 24 LTS for both projects and the gateway. The MongoDB driver requires Node 20.19 or later. Install frontend build dependencies with npm ci --include=dev because react-scripts is build tooling. Never expose the development server publicly. The backend can use npm ci --omit=dev. Confirm MongoDB compatibility with driver 7 and validate existing indexes on an isolated copy before rollout.
+
 Use one Vercel project rooted at frontend and one persistent Node process with MongoDB. Keep their unrelated HTTPS hostnames. The frontend needs Vercel Node Functions support, not static-only hosting. No custom domain, external forwarding service or third-party cookie is needed.
 
 - Browser → same-origin POST /api/gateway for the allowlisted REST operations, including /auth/me. A host-only HttpOnly SameSite=Lax cookie holds the signed session for up to 24 hours. Secure and __Host- prefix on HTTPS. Require the exact configured app Origin, JSON, a custom header and same-origin Fetch Metadata when available. No browser CORS on this route. Never cache responses.
@@ -43,7 +45,7 @@ StudySync 2.0 requires **two separate hosting targets** plus MongoDB Atlas:
 - **Allowed Origins (CORS)**:
   - `FRONTEND_URL` on the backend must list exact allowed HTTPS origins (comma-separated if multiple, e.g. production + custom domain), with **no** trailing slashes and **no** wildcard `*`.
   - Express CORS and the explicit Socket.IO allowRequest check enforce `FRONTEND_URL` and reject unlisted browser origins with HTTP `403`.
-- **Reverse Proxy**: `TRUST_PROXY=true` (enabled automatically when `NODE_ENV=production`) ensures `express-rate-limit` reads the real client IP from `X-Forwarded-For`.
+- **Reverse Proxy**: `TRUST_PROXY=true` (enabled automatically when `NODE_ENV=production`) trusts one reverse proxy hop. Verify the real proxy chain and prevent direct origin bypass. Gateway traffic may share an egress IP. Check rate-limit fairness before release.
 
 ---
 

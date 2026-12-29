@@ -17,12 +17,11 @@
   },
   "dependencies": {
     "axios": "^1.6.0",
-    "jspdf": "^2.5.1",
+    "jspdf": "4.2.1",
     "lucide-react": "^0.468.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.20.0",
-    "react-scripts": "5.0.1",
+    "react-router-dom": "7.18.8",
     "socket.io-client": "^4.6.1"
   },
   "scripts": {
@@ -34,5 +33,11 @@
     "extends": [
       "react-app"
     ]
+  },
+  "devDependencies": {
+    "react-scripts": "5.0.1"
+  },
+  "overrides": {
+    "websocket-driver": "0.8.3"
   }
 }

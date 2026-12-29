@@ -896,6 +896,24 @@ test('persistent Gemini budget survives reconnect and caps concurrent reservatio
   }
 });
 
+test('Mongoose promise middleware hashes only modified passwords',async()=>{
+  const User=require('../models/User');
+  const password=require('node:crypto').randomUUID();
+  await mongoose.connect(mongoUri);
+  try {
+    const user=await User.create({username:'Example',email:'test@example.invalid',password});
+    assert.notEqual(user.password,password);
+    assert.ok(await user.comparePassword(password));
+    const hash=user.password;
+    user.username='Updated';
+    await user.save();
+    assert.equal(user.password,hash);
+    user.password=require('node:crypto').randomUUID();
+    await user.save();
+    assert.equal(await user.comparePassword(password),false);
+  } finally {await mongoose.connection.close();}
+});
+
 test('7. database failure returns explicit errors and never reports unsaved edits as saved', async () => {
   const clientA = await connectSocket(baseUrl, 'SynthUserA');
   const joinOk = await emitAck(clientA, 'join-room', { roomId });

@@ -86,14 +86,8 @@ app.use('/api/ai',(err,req,res,next)=>{
   res.status(err.status===413?413:400).json({success:false,message:'Invalid or oversized request.'});
 });
 app.use(express.json({ limit: '512kb' }));
+app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 app.use(express.urlencoded({ extended: true, limit: '256kb' }));
-
-// Request logger middleware (sanitized outputs)
-app.use((req, _res, next) => {
-  const sanitizedPath = req.path.replace(/[^\w\/\.\-]/g, '');
-  console.log(`[${new Date().toISOString()}] ${req.method} ${sanitizedPath}`);
-  next();
-});
 
 // ── 5. Rate Limiters (SSDLC: Brute force & DDoS mitigation) ────────────────
 const authLimiter = rateLimit({
@@ -198,7 +192,7 @@ app.use((err, _req, res, _next) => {
   const isDev = process.env.NODE_ENV === 'development';
   res.status(statusCode).json({
     success: false,
-    message: statusCode < 500 || isDev ? err.message : 'Internal server error'
+    message: isDev ? err.message : statusCode < 500 ? 'Request rejected' : 'Internal server error'
   });
 });
 
