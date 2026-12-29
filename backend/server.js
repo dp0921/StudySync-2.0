@@ -13,7 +13,7 @@ const http         = require('http');
 const { Server }   = require('socket.io');
 const mongoose     = require('mongoose');
 const cors         = require('cors');
-const cookieParser = require('cookie-parser');
+
 const helmet       = require('helmet');
 const rateLimit    = require('express-rate-limit');
 if (process.env.SKIP_DOTENV !== '1') {
@@ -22,7 +22,7 @@ if (process.env.SKIP_DOTENV !== '1') {
 
 const roomPersistence   = require('./services/roomPersistence');
 const whiteboardHandler = require('./socket/whiteboardHandler');
-const { verifyToken, extractTokenFromSocket } = require('./middleware/authMiddleware');
+const sessions = require('./services/sessions');
 
 // ── 2. Express + HTTP server ────────────────────────────────────────────────
 const app    = express();
@@ -48,7 +48,7 @@ function checkOrigin(origin, callback) {
     return callback(null, true);
   }
   const normalized = origin.trim().replace(/\/+$/, '');
-  if (allowedOrigins.includes(normalized)) {
+  if (origin === normalized && allowedOrigins.includes(origin)) {
     return callback(null, true);
   }
   const err = new Error('Origin not allowed by CORS');
@@ -70,13 +70,21 @@ app.use(helmet({
   }
 }));
 
-app.use(cookieParser());
+
 
 app.use(cors({
   origin: checkOrigin,
-  credentials: true
+  credentials: false
 }));
 
+app.use('/api/ai',(req,res,next)=>{
+  if (req.method==='POST' && !req.is('application/json'))
+    return res.status(415).json({success:false,message:'JSON required.'});
+  next();
+},express.json({limit:'6kb'}));
+app.use('/api/ai',(err,req,res,next)=>{
+  res.status(err.status===413?413:400).json({success:false,message:'Invalid or oversized request.'});
+});
 app.use(express.json({ limit: '512kb' }));
 app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
@@ -122,23 +130,24 @@ app.use('/api/join', roomMutationLimiter);
 // ── 6. Socket.io (CO2: event-driven real-time communication) ───────────────
 const io = new Server(server, {
   maxHttpBufferSize: 1e6,
+  allowRequest: (req, accept) => accept(null, allowedOrigins.includes(req.headers.origin)),
   cors: {
     origin: checkOrigin,
     methods: ['GET', 'POST'],
-    credentials: true
+    credentials: false
   }
 });
 
-// Socket.io handshake middleware — requires valid signed guest/session JWT
-io.use((socket, next) => {
-  const token = extractTokenFromSocket(socket);
-  const payload = verifyToken(token);
-  if (!payload) {
-    return next(new Error('Authentication required'));
-  }
-  socket.data.userId = payload.sub;
-  socket.data.username = payload.username;
-  return next();
+// The browser only presents a short, single-use ticket on the direct WebSocket.
+io.use(async (socket, next) => {
+  try {
+    const session = await sessions.redeem(socket.handshake.auth?.ticket, socket.handshake.headers.origin);
+    if (!session) return next(new Error('Authentication required'));
+    socket.data.userId = session.sub;
+    socket.data.username = session.username;
+    socket.data.session = session;
+    next();
+  } catch (_) { next(new Error('Session store unavailable')); }
 });
 
 // ── 7. Routes (CO3: RESTful API) ───────────────────────────────────────────
@@ -166,6 +175,8 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+const mapMode=require('./services/mapProvider').mode(process.env);
+app.use('/api/ai',require('./routes/mapRoutes')(mapMode));
 app.use('/api', roomRoutes);
 
 // ── 8. Socket.io handlers (CO2: event-driven architecture) ─────────────────
@@ -248,7 +259,9 @@ async function shutdown(signal) {
   console.log(`⏹  ${signal} received — flushing buffers and closing server`);
   try {
     await whiteboardHandler.flushAllRooms();
-  } catch (_) {}
+  } catch (_) {
+    console.error('Board flush failed at shutdown. Clients may need to retry.');
+  }
   io.close();
   if (typeof server.closeAllConnections === 'function') {
     server.closeAllConnections();

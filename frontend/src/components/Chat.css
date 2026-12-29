@@ -1,88 +1,16 @@
-/* ============================================================
-   StudySync — Chat.css
-   Eraser.io-inspired Collapsible Room Chat Drawer
-   ============================================================ */
-
-.chat-wrapper {
-  display: flex;
-  width: var(--chat-w);
-  min-width: var(--chat-w);
-  max-width: var(--chat-w);
-  flex-shrink: 0;
-  position: relative;
-  transition: width 0.25s ease, min-width 0.25s ease, max-width 0.25s ease;
-}
-
-.chat-wrapper--collapsed {
-  width: 0;
-  min-width: 0;
-  max-width: 0;
-}
-
-.chat {
-  width: var(--chat-w);
-  min-width: var(--chat-w);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-primary);
-  border-left: 1px solid var(--border);
-  overflow: hidden;
-  height: 100%;
-  box-shadow: var(--shadow-lg);
-}
-
-/* ── Toggle Handle ── */
-.chat__toggle {
-  position: absolute;
-  top: 50%;
-  left: -32px;
-  transform: translateY(-50%);
-  z-index: 60;
-  width: 32px;
-  height: 58px;
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  border-right: none;
-  border-radius: 8px 0 0 8px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: var(--text-secondary);
-  box-shadow: var(--shadow-sm);
-}
-
-.chat__toggle:hover {
-  background: var(--bg-tertiary);
-  color: var(--ink-primary);
-}
-
-.chat__toggle-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.chat__toggle-badge {
-  background: var(--accent);
-  color: #ffffff;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  min-width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  padding: 0 4px;
-}
-
+.room .chat__toggle {padding:0 10px;height:30px;color:var(--teal);font-weight:600;background:var(--wash)}
+.chat__toggle-icon {display:flex;align-items:center;gap:6px}
+.chat__toggle-badge {padding:0 5px;color:var(--panel);background:var(--teal);border-radius:10px;font-size:11px}
+.chat {position:fixed;inset:0 0 0 auto;margin:0;padding:0;max-height:none;max-width:100vw;width:min(375px,100%);height:100dvh;color:var(--ink);background:var(--panel);border:none;border-left:1px solid var(--line);box-shadow:var(--shadow-lg);flex-direction:column}
+.chat[open] {display:flex}
+.chat::backdrop {background:#0d23283d}
+.room .chat-close {height:40px;width:40px}
+.chat__count {margin-left:10px;margin-right:auto}
+.chat__input {min-width:0}
+@media(max-width:839px){.chat {width:100%;inset:auto 0 0;height:90dvh;border-radius:18px 18px 0 0}.room .chat__toggle {height:36px}.chat__form {padding-bottom:max(14px,env(safe-area-inset-bottom))}}
 .chat__empty {
   text-align: center;
-  color: var(--text-tertiary);
+  color: var(--muted);
   font-size: 12.5px;
   padding: 36px 16px;
 }
@@ -106,7 +34,7 @@
   font-family: var(--font-mono);
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
-  color: var(--text-tertiary);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;
@@ -157,13 +85,13 @@
 }
 
 .chat__msg--own .chat__name {
-  color: var(--accent);
+  color: var(--teal);
 }
 
 .chat__time {
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--text-tertiary);
+  color: var(--muted);
 }
 
 .chat__text {
@@ -189,7 +117,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--text-tertiary);
+  color: var(--muted);
   font-size: 11.5px;
   font-style: italic;
 }
@@ -230,5 +158,5 @@
 
 .chat__send:disabled {
   background: var(--bg-tertiary);
-  color: var(--text-tertiary);
+  color: var(--muted);
 }

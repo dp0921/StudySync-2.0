@@ -12,7 +12,11 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
-const { TestSocketClient } = require('./socketClient');
+const { TestSocketClient: Client } = require('./socketClient');
+const origin = 'https://studysync-app.example';
+class TestSocketClient extends Client {
+  constructor(url, auth) { super(url, auth, origin); }
+}
 
 const BACKEND_DIR = path.resolve(__dirname, '..');
 const SERVER_PATH = path.join(BACKEND_DIR, 'server.js');
@@ -170,6 +174,14 @@ test('2. unauthenticated REST and Socket requests are rejected, and x-username s
   await assert.rejects(() => badSocket.connect(), /Authentication required|connect_error/);
 });
 
+test('generation disabled even with an authenticated guest',async()=>{
+  const session=await issueGuest(baseUrl,'NoProvider');
+  const headers={Authorization:'Bearer '+session.data.data.token,'Content-Type':'application/json'};
+  const status=await fetch(baseUrl+'/api/ai/status',{headers});
+  assert.equal((await status.json()).data.provider,'off');
+  assert.equal((await fetch(baseUrl+'/api/ai/generate',{method:'POST',headers,body:'{}'})).status,503);
+});
+
 test('3. server-side membership checks block non-members on REST and Socket.IO', async () => {
   const ownerRes = await issueGuest(baseUrl, 'OwnerGuest');
   const outsiderRes = await issueGuest(baseUrl, 'OwnerGuest'); // Same display name, different guestId!
@@ -286,4 +298,82 @@ test('4. payload validation, CORS origin enforcement, and socket rate limiting w
   assert.equal(rateLimited, true, 'Socket chat rate limiter should reject excessive rapid messages');
 
   sock.disconnect();
+});
+
+// Use independent synthetic identities. No production key or account is touched.
+test('tickets require the exact origin, are single use, and logout revokes open connections', async () => {
+  const guest = await issueGuest(baseUrl, 'RevocationTest');
+  const token = guest.data.data.token;
+  const headers = { Origin: origin, Authorization: 'Bearer ' + token };
+  const ticket = async () => {
+    const res = await fetch(baseUrl + '/api/auth/ticket', { method: 'POST', headers });
+    assert.equal(res.status, 200);
+    return (await res.json()).data.ticket;
+  };
+  const first = await ticket();
+  await assert.rejects(new Client(baseUrl, { ticket: first }, 'https://other.example').connect());
+  await assert.rejects(new Client(baseUrl, { ticket: first }, null).connect());
+  const browser = new TestSocketClient(baseUrl, { ticket: first });
+  await browser.connect();
+  const replay = new TestSocketClient(baseUrl, { ticket: first });
+  await assert.rejects(replay.connect(), /Authentication required/);
+  replay.disconnect();
+  const tab = new TestSocketClient(baseUrl, { token });
+  await tab.connect();
+  const unused = await ticket();
+  const cookieOnly = await fetch(baseUrl + '/api/auth/me', { headers: { Cookie: 'studysync_token=' + token } });
+  assert.equal(cookieOnly.status, 401);
+  const logout = await fetch(baseUrl + '/api/auth/logout', {method:'POST', headers});
+  assert.equal(logout.status, 200);
+  assert.equal((await fetch(baseUrl + '/api/auth/me', { headers })).status, 401);
+  const stale = new TestSocketClient(baseUrl, {ticket: unused});
+  await assert.rejects(stale.connect(), /Authentication required/);
+  stale.disconnect();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(browser.connected, false);
+  assert.equal(tab.connected, false);
+});
+
+test('an open socket expires with its server session and cannot renew', async () => {
+  const jwt = require('jsonwebtoken');
+  const token = jwt.sign({sub:'guest_expiry_fixture', username:'Temporary'}, 'test_only_strong_jwt_secret_123456', {expiresIn: 3});
+  const client = new TestSocketClient(baseUrl, { token });
+  await client.connect();
+  assert.equal(client.connected, true);
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.equal(client.connected, false);
+  await assert.rejects(new TestSocketClient(baseUrl, { token }).connect(), /Authentication required/);
+});
+
+test('same nickname has distinct authors and one guest has different IDs in different rooms', async () => {
+  const guest = async () => (await issueGuest(baseUrl, 'Taylor')).data.data.token;
+  const a = await guest(), b = await guest();
+  async function post(route, token) {
+    const res = await fetch(baseUrl + '/api/' + route, {
+      method:'POST', headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
+      body: JSON.stringify({subject:'Math',topic:'Vectors'})
+    });
+    assert.ok(res.ok);
+    return (await res.json()).data.roomId;
+  }
+  const roomId = await post('create',a);
+  const other = await post('create',a);
+  await post('join/'+roomId,b);
+  const first = new TestSocketClient(baseUrl, {token:a});
+  const second = new TestSocketClient(baseUrl, {token:b});
+  await first.connect();
+  await second.connect();
+  try {
+    const x = await first.emitAck('join-room',{roomId});
+    const y = await second.emitAck('join-room',{roomId});
+    assert.ok(x.ownAuthorId && y.ownAuthorId);
+    assert.notEqual(x.ownAuthorId,y.ownAuthorId);
+    const sent = await first.emitAck('send-message',{roomId,authorId:y.ownAuthorId,message:{message:'hello'}});
+    assert.equal(sent.message.authorId,x.ownAuthorId);
+    const history = await second.emitAck('get-chat-history',roomId);
+    assert.equal(history.messages[0].authorId,x.ownAuthorId);
+    const z = await first.emitAck('join-room',{roomId:other});
+    assert.ok(z.ownAuthorId);
+    assert.notEqual(x.ownAuthorId,z.ownAuthorId);
+  } finally { first.disconnect(); second.disconnect(); }
 });

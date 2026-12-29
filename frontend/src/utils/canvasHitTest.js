@@ -202,3 +202,30 @@ export function hitTestStrokes(strokes, px, py, scale = 1) {
   }
   return null;
 }
+
+export function figureBounds(figure, strokes) {
+  const members = new Set(figure.members);
+  let box = null;
+  for (const s of [...figure.nodes, ...strokes.filter(item=>members.has(item.strokeId))]) {
+    const b = figure.nodes.includes(s) ? {minX:s.x0,minY:s.y0,maxX:s.x1,maxY:s.y1} : getStrokeBounds(s);
+    if (!box) box = {x0:b.minX,y0:b.minY,x1:b.maxX,y1:b.maxY};
+    box.x0=Math.min(box.x0,b.minX);
+    box.y0=Math.min(box.y0,b.minY);
+    box.x1=Math.max(box.x1,b.maxX);
+    box.y1=Math.max(box.y1,b.maxY);
+  }
+  return box;
+}
+
+export function hitNode(figures, point) {
+  for (let i=figures.length-1;i>=0;i--) {
+    const f=figures[i];
+    for (let j=f.nodes.length-1;j>=0;j--) {
+      const n=f.nodes[j];
+      if (point.x>=n.x0 && point.x<=n.x1 && point.y>=n.y0 && point.y<=n.y1) {
+        return {id:f.id,node:n.id};
+      }
+    }
+  }
+  return null;
+}

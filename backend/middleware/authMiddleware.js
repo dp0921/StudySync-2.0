@@ -24,46 +24,7 @@ function getJwtSecret() {
   return ephemeralDevSecret;
 }
 
-function parseCookies(cookieHeader) {
-  if (!cookieHeader || typeof cookieHeader !== 'string') return {};
-  const cookies = {};
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    try {
-      cookies[name] = decodeURIComponent(val);
-    } catch (_) {
-      cookies[name] = val;
-    }
-  }
-  return cookies;
-}
-
-function extractTokenFromRequest(req) {
-  const authHeader = req.headers?.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token) return token;
-  }
-  if (req.cookies?.studysync_token) {
-    return req.cookies.studysync_token;
-  }
-  return null;
-}
-
-function extractTokenFromSocket(socket) {
-  const authToken = socket.handshake?.auth?.token;
-  if (typeof authToken === 'string' && authToken.trim()) {
-    return authToken.trim();
-  }
-  const cookies = parseCookies(socket.handshake?.headers?.cookie);
-  if (cookies.studysync_token) {
-    return cookies.studysync_token;
-  }
-  return null;
-}
+const sessions = require('../services/sessions');
 
 function signGuestToken({ userId, username }) {
   return jwt.sign(
@@ -89,16 +50,19 @@ function verifyToken(token) {
 }
 
 async function authMiddleware(req, res, next) {
-  const token = extractTokenFromRequest(req);
-  const payload = verifyToken(token);
-
-  if (!payload) {
+  const header = req.headers.authorization || '';
+  const payload = header.startsWith('Bearer ') && verifyToken(header.slice(7));
+  let valid;
+  try { valid = await sessions.active(payload); }
+  catch (_) { return res.status(503).json({ success: false, message: 'Session store unavailable' }); }
+  if (!valid) {
     return res.status(401).json({
       success: false,
       message: 'Authentication required. Please enter a display name.'
     });
   }
 
+  req.session = payload;
   req.user = {
     _id: payload.sub,
     username: payload.username,
@@ -111,7 +75,5 @@ module.exports = {
   authMiddleware,
   verifyToken,
   signGuestToken,
-  extractTokenFromSocket,
-  getJwtSecret,
-  parseCookies
+  getJwtSecret
 };

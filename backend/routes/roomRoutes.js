@@ -146,6 +146,7 @@ router.get('/:roomId', authMiddleware, async (req, res) => {
         topic: room.topic,
         creatorName: room.creatorName || 'Unknown',
         expiresAt: room.expiresAt,
+        role: require('../socket/socketGuard').roleFor(room,req.user._id),
         participants: (room.participants || []).map((p) => ({
           userName: p.userName,
           joinedAt: p.joinedAt

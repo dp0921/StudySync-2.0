@@ -1,11 +1,14 @@
 /**
  * StudySync — Notes.js
- * Eraser-style Markdown Document Editor with Live Preview, Templates, & Durable Sync
+ * Shared Markdown Document Editor with Live Preview, Templates, & Durable Sync
  */
-import React, { useState, useEffect, useRef } from 'react';
-import { jsPDF } from 'jspdf';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import GenerateSelection from "./GenerateSelection";
+import { createNoteWriter } from '../utils/noteWriter';
+import { snapshot } from './Revision';
+import { pdf } from './studyExport';
 import {
-  FileText,
+  ListTree, ChevronDown, FileText,
   Download,
   List,
   ListChecks,
@@ -55,159 +58,92 @@ Summarize the goal, constraints, and non-goals for this session.
 - [ ] Re-derive core formula without notes
 - [ ] Sketch diagram on the canvas
 `
-  }
+  },
+  {id:'worked',label:'Worked Example',body:`# Worked Example
+## Question
+State the problem and what is known.
+## Method
+1. Choose a principle and explain why.
+2. Substitute values and track units.
+## Check
+> Does the answer make sense? Try a different input.
+`},
+  {id:'exam',label:'Exam Recap',body:`# Exam Recap
+## Key concepts
+- Explain the idea from memory.
+## Diagram challenge
+Insert a figure, then hide labels in Revise.
+## Common mistakes
+- [ ] Identify the step you missed.
+- [ ] Try a fresh question without notes.
+`}
 ];
 
-function normalizePayload(payload) {
-  if (typeof payload === 'string') {
-    return { notes: payload, version: 0 };
-  }
-  return {
-    notes: typeof payload?.notes === 'string' ? payload.notes : '',
-    version: typeof payload?.version === 'number' ? payload.version : 0
-  };
-}
 
-export default function Notes({ topic, socket, roomId, userName, isJoined = true }) {
+export default function Notes({ mapEditor, viewer, source, figures=[], openFigure, expired, onStatus, topic, socket, roomId, userId, expiresAt, saveRef, isJoined = true }) {
+  const locked=viewer||expired;
   const editor = useRef(null);
-  const [fontSize, setFontSize]   = useState(15);
+  const [fontSize, setFontSize]   = useState(16);
   const [viewMode, setViewMode]   = useState('write'); // 'write' | 'preview'
-  const [showTpl, setShowTpl]     = useState(false);
-  const [snapshot, setSnapshot]   = useState('');
-  const [pending, setPending]     = useState(null);
-  const [loaded, setLoaded]       = useState(false);
-  const [saved, setSaved]         = useState(null);
-  const [saveState, setSaveState] = useState('idle');
-  const [saveError, setSaveError] = useState('');
-  const [syncTick, setSyncTick]   = useState(0);
-
-  const serverVersionRef = useRef(0);
-  const pendingRef       = useRef(null);
-  pendingRef.current     = pending;
-
-  const content = pending ?? snapshot;
-
+  const [state, render] = useState({ content: '', loaded: false });
+  const { content, loaded, saved, saveState, saveError, review, roomText, busy, storageWarning } = state;
+  React.useLayoutEffect(()=>{source.current.content=content;source.current.ready=loaded;},[source,content,loaded]);
+  const writer = useMemo(() => createNoteWriter({ socket, roomId, userId, expiresAt, render }),
+    [socket, roomId, userId, expiresAt]);
+  React.useImperativeHandle(saveRef, () => writer, [writer]);
+  useEffect(() => writer.mount(), [writer]);
   useEffect(() => {
-    if (!socket) return;
-    setLoaded(false);
-    setSaveState('idle');
-    setSaveError('');
+    if (isJoined) socket.emit('get-notes', roomId);
+  }, [isJoined, socket, roomId]);
 
-    function onSync(payload) {
-      const { notes, version } = normalizePayload(payload);
-      serverVersionRef.current = version;
-      setSnapshot(notes);
-      setLoaded(true);
-      setSaveError('');
-      setSyncTick((t) => t + 1);
+  const preview = useRef(null);
+  const status = review ? 'Compare drafts' : saveError ? 'Notes unsaved' : !loaded ? 'Loading notes' :
+    saveState === 'saving' ? 'Saving notes…' : saveState === 'pending' ? 'Unsaved notes' : '';
+  useEffect(() => { onStatus(status); }, [onStatus, status]);
+  const outline = useMemo(() => {
+    let fenced = false;
+    const headings = [];
+    let offset = 0;
+    for (const line of content.split('\n')) {
+      if (line.trim().startsWith('```')) fenced = !fenced;
+      const match = !fenced && line.match(/^(#{1,3})\s+(.+)$/);
+      if (match) headings.push({ level: match[1].length, title: match[2], offset });
+      offset += line.length + 1;
     }
+    return headings;
+  }, [content]);
 
-    function onRemoteUpdate(payload) {
-      const { notes, version } = normalizePayload(payload);
-      serverVersionRef.current = version;
-      setSnapshot(notes);
-      setLoaded(true);
-    }
-
-    function onNotesError(err) {
-      setSaveState('error');
-      setSaveError(err?.message || 'Unable to sync notes');
-    }
-
-    socket.on('notes-sync', onSync);
-    socket.on('notes-updated', onRemoteUpdate);
-    socket.on('notes-error', onNotesError);
-
-    return () => {
-      socket.off('notes-sync', onSync);
-      socket.off('notes-updated', onRemoteUpdate);
-      socket.off('notes-error', onNotesError);
-    };
-  }, [socket, roomId]);
-
-  useEffect(() => {
-    if (!socket || !isJoined) return;
-    socket.emit('get-notes', roomId);
-  }, [socket, roomId, isJoined]);
-
-  useEffect(() => {
-    if (!socket || !loaded || pending === null) return;
-
-    if (!socket.connected) {
-      setSaveState('error');
-      setSaveError('Offline — waiting to reconnect');
+  function jump(index) {
+    if (viewMode === 'preview') {
+      const heading = preview.current.querySelectorAll('h1,h2,h3')[index];
+      heading?.scrollIntoView({ block: 'start' });
+      preview.current.focus({ preventScroll: true });
       return;
     }
-
-    const textToSave = pending;
-    const timer = setTimeout(() => {
-      if (!socket.connected) {
-        setSaveState('error');
-        setSaveError('Offline — changes not saved');
-        return;
-      }
-
-      setSaveState('saving');
-      setSaveError('');
-
-      socket.emit(
-        'update-notes',
-        {
-          roomId,
-          notes: textToSave,
-          baseVersion: serverVersionRef.current,
-          userName
-        },
-        (ack) => {
-          if (ack?.ok) {
-            serverVersionRef.current = ack.version;
-            setSnapshot(ack.notes);
-            if (pendingRef.current === textToSave) {
-              setPending(null);
-            }
-            setSaved(new Date());
-            setSaveState('saved');
-            setSaveError('');
-            return;
-          }
-
-          if (ack?.stale) {
-            serverVersionRef.current = ack.version ?? serverVersionRef.current;
-            if (typeof ack.notes === 'string') {
-              setSnapshot(ack.notes);
-            }
-            if (pendingRef.current === textToSave) {
-              setPending(null);
-              setSaveState('error');
-              setSaveError('Updated with newer notes from room');
-            } else {
-              setSyncTick((t) => t + 1);
-            }
-            return;
-          }
-
-          setSaveState('error');
-          setSaveError(ack?.error || 'Changes could not be saved');
-        }
-      );
-    }, 400);
-
-    return () => clearTimeout(timer);
-  }, [pending, loaded, socket, roomId, userName, syncTick]);
+    const field = editor.current;
+    const start = outline[index].offset;
+    field.focus();
+    field.setSelectionRange(start, start + outline[index].title.length + outline[index].level + 1);
+    // Measure soft-wrapped lines with the editor's current font and width.
+    const mirror = field.cloneNode();
+    mirror.removeAttribute('id');
+    mirror.value = content.slice(0, start);
+    Object.assign(mirror.style, { position:'absolute', visibility:'hidden', height:'1px',
+      minHeight:0, width:field.clientWidth+'px', paddingBlock:0, overflow:'hidden' });
+    field.after(mirror);
+    field.scrollTop = Math.max(0, mirror.scrollHeight - 65);
+    mirror.remove();
+  }
 
   function handleChange(e) {
-    if (!loaded) return;
-    setPending(e.target.value);
-    setSaveState('idle');
-    setSaveError('');
+    if (loaded && !locked) writer.edit(e.target.value);
   }
 
   const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
 
   function applyDraft(nextText, cursorPos = null) {
-    setPending(nextText);
-    setSaveState('idle');
-    setSaveError('');
+    if (locked) return;
+    writer.edit(nextText);
     setViewMode('write');
     requestAnimationFrame(() => {
       if (!editor.current) return;
@@ -249,168 +185,99 @@ export default function Notes({ topic, socket, roomId, userName, isJoined = true
 
   function insertTemplate(body) {
     if (!loaded) return;
-    setShowTpl(false);
     const next = content.trim() ? `${content.trimEnd()}\n\n${body}` : body;
     applyDraft(next, next.length);
   }
 
-  function handleExportPDF() {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-
-    doc.setFontSize(20);
-    doc.setFont('helvetica', 'bold');
-    doc.text('StudySync Document', 20, 20);
-
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(100);
-    doc.text(`Room: ${roomId}   Exported: ${new Date().toLocaleString()}`, 20, 28);
-
-    doc.setDrawColor(180);
-    doc.line(20, 32, 190, 32);
-
-    doc.setFontSize(12);
-    doc.setTextColor(30);
-    const lines = doc.splitTextToSize(content || '(no content)', 170);
-    doc.text(lines, 20, 42);
-
-    doc.save(`studysync-notes-${roomId}.pdf`);
+  async function handleExportPDF() {
+    try {await pdf(snapshot(source,roomId));}
+    catch(e) {window.alert(e.message);}
   }
 
   return (
     <div className="notes">
       <div className="notes__header">
-        <div className="notes__title-group">
-          <h3 className="notes__title">
-            <FileText size={16} /> Document
-          </h3>
-          <span className="notes__wc mono">{wordCount}w</span>
-        </div>
-
-        <div className="notes__actions">
-          {saveState === 'saving' && <span className="notes__saving">Saving…</span>}
-          {saveState === 'saved' && saved && (
-            <span className="notes__saved">
-              Saved {saved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            </span>
-          )}
-          {saveState === 'error' && (
-            <span className="notes__error" role="status">
-              {saveError || 'Not saved'}
-            </span>
-          )}
-          <div className="notes__view-switch" role="group" aria-label="Document view">
-            <button
-              type="button"
-              aria-pressed={viewMode === 'write'}
-              onClick={() => setViewMode('write')}
-              title="Edit Markdown"
-            >
-              <Pencil size={13} /> Write
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'preview'}
-              onClick={() => setViewMode('preview')}
-              title="Preview rendered Markdown"
-            >
-              <Eye size={13} /> Preview
-            </button>
+        <details>
+          <summary title="Document outline" aria-label="Outline"><ListTree size={17}/><span>Outline</span><ChevronDown size={13}/></summary>
+          <div className="desk-menu">
+            <small>Document outline</small>
+            {!outline.length && <p>Add a heading with # to start your outline.</p>}
+            {outline.map((item,i) => <button key={item.offset} style={{paddingLeft:12*item.level}}
+              onClick={e => {e.currentTarget.closest('details').open = false; jump(i);}}>{item.title}</button>)}
           </div>
-          <button
-            id="export-pdf-btn"
-            className="notes__export-btn"
-            onClick={handleExportPDF}
-            title="Export to PDF"
-          >
-            <Download size={14} /> PDF
+        </details>
+        <div className="notes__view-switch" role="group" aria-label="Document view">
+          <button aria-pressed={viewMode === 'write'} onClick={() => setViewMode('write')} title="Edit Markdown">
+            <Pencil size={14}/> Write
+          </button>
+          <button aria-pressed={viewMode === 'preview'} onClick={() => setViewMode('preview')} title="Preview rendered Markdown">
+            <Eye size={15}/> Preview
           </button>
         </div>
+        <details>
+          <summary aria-label="Insert" title="Insert"><Plus size={16}/><span>Insert</span></summary>
+          <div className="desk-menu" onClick={e => {
+            if (e.target.closest('button')) e.currentTarget.closest('details').open = false;
+          }}>
+            <GenerateSelection {...{editor,source,roomId,mapEditor,content}} version={state.version}
+              enabled={loaded && !locked && isJoined && viewMode==='write' && !writer.dirty()}/>
+            <small>Insert block</small>
+            <button disabled={!loaded || locked || !isJoined} onClick={()=>mapEditor.current?.open()}><Code2 size={16}/>Concept map</button>
+            {[[Heading2,'Heading',()=>insertSnippet('## Section\n')],[List,'Bullet list',()=>addList('bullet')],
+              [ListOrdered,'Numbered list',()=>addList('number')],[ListChecks,'Checklist',()=>addList('task')],
+              [Code2,'Code block',()=>insertSnippet('```\n\n```\n')]].map(([Icon,label,action]) =>
+                <button key={label} disabled={!loaded || locked} onClick={action}><Icon size={16}/>{label}</button>)}
+            {figures.length>0 && <small>Linked figures</small>}
+            {figures.map(f=><button key={f.id} disabled={!loaded || locked}
+              onClick={()=>insertSnippet('[[figure:'+roomId.toUpperCase()+':'+f.id+']]\n')}>Link · {f.title}</button>)}
+            <small>Templates</small>
+            {DOC_TEMPLATES.map(t => <button key={t.id} disabled={!loaded || locked} onClick={() => insertTemplate(t.body)}>
+              <LayoutTemplate size={16}/>{t.label}</button>)}
+          </div>
+        </details>
+        <button id="export-pdf-btn" title="Export to PDF" aria-label="Export PDF" disabled={!loaded} onClick={handleExportPDF}><Download size={16}/></button>
       </div>
 
-      <div className="notes__tools" role="group" aria-label="Markdown tools">
-        <button title="Heading" disabled={!loaded} onClick={() => insertSnippet('## Section\n')}>
-          <Heading2 size={15} />
-        </button>
-        <button title="Bullet list" disabled={!loaded} onClick={() => addList('bullet')}>
-          <List size={15} />
-        </button>
-        <button title="Numbered list" disabled={!loaded} onClick={() => addList('number')}>
-          <ListOrdered size={15} />
-        </button>
-        <button title="Checklist" disabled={!loaded} onClick={() => addList('task')}>
-          <ListChecks size={15} />
-        </button>
-        <button title="Code block" disabled={!loaded} onClick={() => insertSnippet('```\n\n```\n')}>
-          <Code2 size={15} />
-        </button>
-
-        <div className="notes__tpl-wrap">
-          <button
-            type="button"
-            className="notes__tpl-btn"
-            disabled={!loaded}
-            onClick={() => setShowTpl((s) => !s)}
-            aria-expanded={showTpl}
-            title="Insert document template"
-          >
-            <LayoutTemplate size={14} /> Templates
-          </button>
-          {showTpl && (
-            <div className="notes__tpl-menu">
-              {DOC_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => insertTemplate(tpl.body)}
-                >
-                  {tpl.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="notes__font-ctrl">
-          <button title="Decrease font size" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}>
-            <Minus size={14} />
-          </button>
-          <span className="mono">{fontSize}px</span>
-          <button title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}>
-            <Plus size={14} />
-          </button>
-        </div>
-      </div>
-
-      {topic && <h2 className="notes__topic">{topic}</h2>}
-
-      {viewMode === 'preview' ? (
-        <div className="notes__preview-scroll" style={{ fontSize }}>
-          <MarkdownPreview content={content} />
-        </div>
-      ) : (
-        <>
-          <label htmlFor="notes-editor" className="visually-hidden">
-            Notes Editor
-          </label>
-          <textarea
-            ref={editor}
-            style={{ fontSize }}
-            id="notes-editor"
-            name="notes"
-            className="notes__editor"
-            value={content}
-            onChange={handleChange}
-            readOnly={!loaded}
-            placeholder={
-              loaded
-                ? 'Write Markdown notes, headings (#), checklists (- [ ]), or code blocks (```)…'
-                : 'Loading shared notes…'
-            }
-            spellCheck
-          />
-        </>
+      {storageWarning && <div role="alert">Local recovery storage unavailable.</div>}
+      {review && loaded && (
+        <section className="notes__review" aria-label="Compare notes">
+          <strong role="alert">Draft retained. Compare before saving.</strong>
+          <pre aria-label="Current room notes">{roomText || '(empty room notes)'}</pre>
+          <button disabled={locked || busy || !isJoined} onClick={() => writer.resolveDraft(true)}>Save my draft over room</button>
+          <button disabled={expired || busy || !isJoined} onClick={() => writer.resolveDraft(false)}>Discard my draft</button>
+        </section>
       )}
+      {saveError && !review && (
+        <div className="notes__review" role="alert">
+          {saveError} <button disabled={locked} onClick={writer.retry}>Retry</button>
+          {writer.dirty() && !busy && loaded &&
+            <button disabled={!isJoined} onClick={() => writer.resolveDraft(false)}>Discard my draft</button>}
+        </div>
+      )}
+      <div className="notes__page" hidden={viewMode !== 'write'}>
+        <div className="notes__paper">
+          <div className="notes__eyebrow"><FileText size={14}/> {topic}</div>
+          {!content && loaded && !locked && <div className="notes__starter">
+            <button onClick={() => insertTemplate(DOC_TEMPLATES[1].body)}><LayoutTemplate size={15}/> Start with Lecture Notes</button>
+          </div>}
+          <textarea ref={editor} style={{ fontSize }} id="notes-editor" aria-label="Notes Editor"
+            className="notes__editor" value={content} onChange={handleChange} readOnly={!loaded || locked}
+            placeholder={loaded ? 'Write your notes here. Use # for a heading or Insert for more options.' : 'Loading shared notes…'} spellCheck />
+        </div>
+      </div>
+      <div className="notes__preview-scroll" ref={preview} tabIndex={0} aria-label="Document preview" hidden={viewMode !== 'preview'} style={{ fontSize }}>
+        <div className="notes__paper">
+          <div className="notes__eyebrow"><FileText size={14}/> {topic}</div>
+          <MarkdownPreview openMap={!locked && isJoined ? text=>mapEditor.current?.open(text) : null} roomId={roomId} figures={figures} openFigure={openFigure} content={content} />
+        </div>
+      </div>
+      <div className="notes__meta">
+        <span>{wordCount} {wordCount === 1 ? 'word' : 'words'}</span>
+        {saved && !status && <span>Saved {saved.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>}
+        <button title="Decrease font size" aria-label="Decrease font size" disabled={fontSize<=12} onClick={()=>setFontSize(fontSize-1)}><Minus size={14}/></button>
+        <span>{fontSize}px</span>
+        <button title="Increase font size" aria-label="Increase font size" disabled={fontSize>=24} onClick={()=>setFontSize(fontSize+1)}><Plus size={14}/></button>
+      </div>
     </div>
   );
 }

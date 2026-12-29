@@ -6,6 +6,7 @@
 
 'use strict';
 
+const { authorId } = require('../services/sessions');
 const { nanoid } = require('nanoid');
 const {
   normalizeRoomId,
@@ -54,7 +55,7 @@ function chatHandler(io, socket) {
   });
 
   // ── New message (validated, rate-limited, and persisted before broadcast)
-  socket.on('send-message', async (payload, ack) => {
+  require('./socketGuard').registerChange(socket,'send-message', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'chat')) {
       const error = 'Too many messages. Please slow down.';
       socket.emit('chat-error', { roomId: payload?.roomId, message: error });
@@ -85,6 +86,7 @@ function chatHandler(io, socket) {
       const msg = {
         id:        nanoid(8),
         userName:  verifiedUserName,
+        authorId: authorId(check.roomId, socket.data.userId),
         message:   trimmed,
         timestamp: new Date().toISOString()
       };
@@ -112,7 +114,7 @@ function chatHandler(io, socket) {
   });
 
   // ── Typing started ──────────────────────────────────────────────────────
-  socket.on('typing-start', (payload) => {
+  require('./socketGuard').registerChange(socket,'typing-start', (payload) => {
     const roomId = normalizeRoomId(payload?.roomId);
     if (!roomId || !socket.rooms.has(roomId) || !socket.data.authorizedRooms?.has(roomId)) return;
     const userName = socket.data.username || 'Guest';
@@ -120,7 +122,7 @@ function chatHandler(io, socket) {
   });
 
   // ── Typing stopped ──────────────────────────────────────────────────────
-  socket.on('typing-stop', (payload) => {
+  require('./socketGuard').registerChange(socket,'typing-stop', (payload) => {
     const roomId = normalizeRoomId(payload?.roomId);
     if (!roomId || !socket.rooms.has(roomId) || !socket.data.authorizedRooms?.has(roomId)) return;
     const userName = socket.data.username || 'Guest';

@@ -1,12 +1,16 @@
 /**
- * Minimal Socket.IO v4 / Engine.IO v4 WebSocket test client using Node's built-in WebSocket.
+ * Minimal Socket.IO v4 / Engine.IO v4 WebSocket test client using ws for explicit Origin headers.
  * Enables repeatable offline integration tests without extra dependencies.
  */
 
 'use strict';
 
+const WebSocket = require('ws');
+
 class TestSocketClient {
-  constructor(baseUrl, auth = {}) {
+  constructor(baseUrl, auth = {}, origin = 'http://localhost:3000') {
+    this.origin = origin;
+    this.baseUrl = baseUrl;
     this.wsUrl = baseUrl.replace(/^http/, 'ws') + '/socket.io/?EIO=4&transport=websocket';
     this.auth = auth;
     this.ws = null;
@@ -16,9 +20,16 @@ class TestSocketClient {
     this.connected = false;
   }
 
-  connect(timeoutMs = 8000) {
+  async connect(timeoutMs = 8000) {
+    if (this.auth.token) {
+      const res = await fetch(this.baseUrl + '/api/auth/ticket', {
+        method: 'POST', headers: { Origin: this.origin, Authorization: 'Bearer ' + this.auth.token }
+      });
+      if (!res.ok) throw new Error('Authentication required');
+      this.auth = { ticket: (await res.json()).data.ticket };
+    }
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.wsUrl);
+      const ws = new WebSocket(this.wsUrl, this.origin ? { origin: this.origin } : {});
       this.ws = ws;
       let settled = false;
 

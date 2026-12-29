@@ -9,6 +9,9 @@ const mongoose = require('mongoose');
 
 const strokeSchema = new mongoose.Schema(
   {
+    segmentId: String,
+    authorId: String,
+    peerEdited: Boolean,
     strokeId: { type: String, trim: true },
     type:     { type: String, trim: true, default: 'pen' },
     x0:       { type: Number, required: true },
@@ -81,6 +84,7 @@ const roomSchema = new mongoose.Schema(
       {
         id:        { type: String },
         userName:  { type: String, trim: true },
+        authorId:  String,
         message:   { type: String, trim: true },
         timestamp: { type: Date, default: Date.now }
       }
@@ -110,6 +114,13 @@ const roomSchema = new mongoose.Schema(
 
     // Whiteboard drawing strokes (pen, eraser, shapes, text, diagram cards)
     whiteboardStrokes: [strokeSchema],
+    segmentReceipts: { type: [String], default: [], select: false },
+    figures: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    restricted: {type:Boolean,default:false},
+    editors: {type:[String],default:[]},
+    doubts: {type:[mongoose.Schema.Types.Mixed],default:[]},
+    figureVersion: { type: Number, default: 0 },
+    figureUndo: { type: mongoose.Schema.Types.Mixed, select: false },
     whiteboardVersion: {
       type:    Number,
       default: 0

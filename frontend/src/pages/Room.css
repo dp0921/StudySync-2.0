@@ -1,328 +1,87 @@
-/* ============================================================
-   StudySync — Room.css
-   Eraser.io-inspired Split Document + Infinite Canvas Workspace
-   ============================================================ */
-
-.room-loading,
-.room-error {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  background: var(--bg-desk);
-  color: var(--text-secondary);
-  font-size: 14px;
-  padding: 24px;
-  text-align: center;
-}
-
-.room-error h2 {
-  color: var(--danger);
-  font-size: 17px;
-  font-weight: 600;
-}
-
 .room {
-  --chat-w: min(320px, 88vw);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-  overflow: hidden;
-  background: var(--bg-desk);
-  color: var(--text-primary);
+  --paper:#fffefa; --ink:#202c2b; --muted:#61706e; --line:#dfe4df;
+  --teal:#096c61; --wash:#e2f3ee; --board:#f7f8f4; --dot:#cdd6d1;
+  --panel:#fff; --soft:#f1f4f1; --shadow:0 4px 14px #233f3710,0 1px 3px #233f3709;
+  --accent:var(--teal); --ink-primary:var(--ink); --text-primary:var(--ink); --text-secondary:var(--muted);
+  --bg-primary:var(--panel); --border:var(--line); --accent-soft:var(--wash);
+  position:fixed; inset:0; display:flex; flex-direction:column; background:var(--paper); color:var(--ink);
+  font-size:13px; line-height:1.45; isolation:isolate;
 }
+.darkMode .room {
+  --ink:#e8f1ec; --paper:#1c2324; --muted:#adbdb9; --panel:#212a2b; --teal:#79dfc8;
+  --line:#374343; --board:#151d1f; --dot:#364746; --soft:#2b3636; --wash:#23413d; --shadow:0 5px 15px #0003;
+}
+.room [hidden] {display:none!important}
+.room svg {flex:none;stroke-width:1.8}
+.room button,.room summary {font-size:13px;font-weight:500;cursor:pointer;gap:7px;flex:none}
+.room summary {display:flex;align-items:center;justify-content:center;list-style:none;border-radius:8px;min-height:32px;min-width:32px}
+.room summary::-webkit-details-marker {display:none}
+.room :is(button,summary):hover:not(:disabled),.room details[open]>summary {background-color:var(--soft)}
+.room :focus-visible {outline:2px solid var(--teal);outline-offset:2px}
+.room details {position:relative}
+.room .desk-menu {
+  position:absolute; top:calc(100% + 9px); right:0; z-index:25; width:212px; padding:6px;
+  max-height:min(410px,60dvh); overflow:auto; background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; box-shadow:0 12px 40px #10251e21; color:var(--ink); text-align:left;
+}
+.desk-menu small {display:block;text-transform:uppercase;letter-spacing:.1em;font-size:10px;padding:9px;color:var(--muted);font-weight:700}
+.room .desk-menu>button,.person {width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;justify-content:flex-start;height:auto;min-height:36px;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.person .theme-toggle-btn {margin-left:auto}
+.room__header,.room__identity,.room__modes,.room__actions,.room__foot,.room__foot>span {display:flex;align-items:center}
+.room__header {height:52px;flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:20}
+.room__identity {gap:10px;min-width:0;font-size:14px;color:var(--muted)}
+.room__identity :is(span,strong) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.room__identity strong {font-weight:600;color:var(--ink);letter-spacing:-.02em;font-size:15px}
+.room__back {--ink-primary:#096c61;--bg-surface:white;--blue-eraser:#aaf4ca;margin-right:4px}
+.room__modes {padding:3px;gap:2px;background:var(--soft);border-radius:10px}
+.room__modes button {color:var(--muted);padding:0 14px;height:29px;border-radius:7px}
+.room .room__modes [aria-pressed=true] {background:var(--panel);box-shadow:0 1px 3px #17282324;color:var(--teal);font-weight:600}
+.room__actions {justify-self:end;gap:12px}
+.room .share>summary {background:#096c61;color:#fff;padding:0 13px;font-weight:600}
+.room .share>summary:hover,.room .share[open]>summary {background:#07574e}
+.share p {font-size:12px;padding:8px}
+.share b {letter-spacing:.12em;margin-right:auto}
+#leave-btn {color:var(--danger)}
+.people summary {gap:0;padding-inline:4px}
+.face {display:inline-grid;place-items:center;border-radius:50%;width:31px;height:31px;background:#ccece5;color:#15554f;border:2px solid var(--panel);font-size:12px;font-weight:700}
+.face1 {background:#f8e3cb;color:#8c4e0b}.face2 {background:#e1defa;color:#534093}
+.people summary .face+.face {margin-left:-7px}
+.room__body,.room__workspace,.room__doc,.room__board {display:flex;min-width:0;min-height:0;flex:1;position:relative}
+.room__doc {container-type:inline-size;background:var(--paper);z-index:8}
+.room__workspace[data-layout=split] .room__doc {flex:0 0 clamp(360px,var(--split),100% - 360px)}
+.splitter {position:relative;flex:0 0 14px;margin:0 -7px;z-index:10;cursor:col-resize;touch-action:none;display:grid;place-items:center;color:var(--muted)}
+.splitter:before {content:'';position:absolute;inset:0 6px 0 7px;background:var(--line)}
+.splitter svg {position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;height:38px}
+.splitter:hover:before,.splitter:active:before {background:var(--teal);width:2px}
+.room__foot {height:40px;flex:none;gap:18px;background:var(--panel);border-top:1px solid var(--line);color:var(--muted);font-size:12px;padding:0 16px;z-index:12}
+.room__foot>span {gap:6px;white-space:nowrap}
+.room__status i {background:#ba7727;border-radius:50%;width:7px;height:7px}
+.room__status[data-online=true] i {background:#139c77}
+.room__expiry {margin-left:auto;font-variant-numeric:tabular-nums}
+.room__expiry[data-low=true] {color:var(--danger)}
+.desk-save {overflow:hidden;text-overflow:ellipsis}
+.room-loading,.room-error {display:grid;min-height:100dvh;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center}
+.notice {text-align:center;background:var(--wash);padding:6px}
+.notice button {text-decoration:underline;color:var(--teal);margin-left:12px}
+@media(max-width:1120px){
+ .room__identity>span,.room__identity>svg {display:none}
+ .room__modes button {padding-inline:10px}
+ .room__actions {gap:7px}
+}
+@media(max-width:930px){.share summary span {display:none}.room .share summary {padding:0 9px}}
+@media(max-width:839px){
+ .room__header {padding:0 10px;height:auto;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:52px 44px;gap:0}
+ .room__identity {gap:4px}.room__identity strong {font-size:14px}
+ .room__actions {gap:3px;grid-row:1;grid-column:2}
+ .room__modes {grid-column:1/-1;justify-self:center;width:min(100%,460px);margin-bottom:6px}
+ .room__modes button {height:33px;flex:1}
+ .room__foot {height:46px;font-size:11px;gap:10px;padding:0 10px}
+ .room__foot>span {gap:4px}
+ .room__foot .room__status {font-size:0}
+ .room summary {min-height:36px;min-width:36px}
+ .room .desk-menu>button {min-height:44px}
+ .room .people .desk-menu {right:-62px}
+ .people summary .face:nth-child(n+3) {display:none}
+}
+@media(prefers-reduced-motion:reduce){.room * {transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
-/* ── Top Workspace Bar ── */
-.room__header {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  padding: 8px 16px;
-  gap: 12px;
-  background: var(--bg-primary);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  z-index: 25;
-}
-
-.room__identity,
-.room__actions,
-.room__modes {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.room__identity strong {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  color: var(--ink-primary);
-}
-
-.room__sep {
-  color: var(--border-strong);
-  font-family: var(--font-mono);
-  font-size: 13px;
-}
-
-.room__topic {
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ── Mode Switcher (Doc | Split | Canvas) ── */
-.room__modes {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 2px;
-}
-
-.room__header button,
-.room__participants summary {
-  padding: 6px 11px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  border-radius: 6px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.room__header .theme-toggle-btn {
-  padding: 0;
-  width: 32px;
-  height: 32px;
-}
-
-.room__modes button[aria-pressed='true'] {
-  color: var(--ink-primary);
-  background: var(--bg-primary);
-  font-weight: 600;
-  box-shadow: var(--shadow-xs);
-}
-
-.room__header button:hover {
-  background: var(--bg-hover);
-  color: var(--ink-primary);
-}
-
-.room__actions {
-  justify-content: flex-end;
-}
-
-.room__status {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--warning);
-  white-space: nowrap;
-}
-
-.room__status.online {
-  color: var(--success);
-}
-
-.room__status::before {
-  content: '● ';
-}
-
-.room #copy-room-id-btn {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--bg-surface);
-  background: var(--ink-primary);
-}
-
-.room #copy-room-id-btn:hover {
-  opacity: 0.88;
-}
-
-.room #leave-btn {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
-}
-
-.room #leave-btn:hover {
-  background: var(--danger-bg);
-  border-color: var(--danger-border);
-  color: var(--danger);
-}
-
-/* ── Participants Popover ── */
-.room__participants {
-  position: relative;
-  z-index: 85;
-}
-
-.room__participants summary {
-  white-space: nowrap;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
-}
-
-.room__participants summary::-webkit-details-marker {
-  display: none;
-}
-
-.room__participants summary:hover,
-.room__participants[open] summary {
-  background: var(--bg-tertiary);
-  color: var(--ink-primary);
-}
-
-.room__participants-list {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  padding: 8px;
-  min-width: 175px;
-  max-width: 65vw;
-  max-height: 40dvh;
-  overflow: auto;
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-}
-
-.room__participant {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 5px;
-}
-
-.room__participant:hover {
-  background: var(--bg-secondary);
-}
-
-.room__participant-avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 10px;
-  color: #ffffff;
-  flex-shrink: 0;
-}
-
-.room__participant-name {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-/* ── Workspace Split Body ── */
-.room__body {
-  overflow: clip;
-}
-
-.room__body,
-.room__workspace {
-  display: flex;
-  flex: 1;
-  position: relative;
-  min-height: 0;
-  min-width: 0;
-}
-
-.room__doc {
-  flex: 1 1 42%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border-right: 1px solid var(--border);
-  background: var(--bg-primary);
-  container-type: inline-size;
-}
-
-.room__board {
-  flex: 1 1 58%;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* Floating Chat Wrapper */
-.room .chat-wrapper {
-  position: absolute;
-  right: 0;
-  inset-block: 0;
-  z-index: 80;
-}
-
-.room .chat-wrapper--collapsed .chat {
-  display: none;
-}
-
-.room .chat__toggle {
-  color: var(--ink-primary);
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  border-right: none;
-  box-shadow: var(--shadow-sm);
-}
-
-@media (max-width: 1120px) {
-  .room__status {
-    font-size: 0;
-  }
-  .room__status::before {
-    font-size: 12px;
-  }
-  .room__topic,
-  .room__sep {
-    display: none;
-  }
-  .room__people-label {
-    display: none;
-  }
-}
-
-@media (max-width: 840px) {
-  .room__header {
-    grid-template-columns: 1fr auto;
-    padding: 8px 10px;
-    gap: 6px;
-  }
-  .room__modes {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    justify-self: center;
-  }
-  .room__workspace {
-    flex-direction: column;
-  }
-  .room__doc {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .room .chat__toggle {
-    top: 66%;
-  }
-}
-
-@media (max-width: 440px) {
-  .room__identity strong,
-  .room #leave-btn span {
-    display: none;
-  }
-}

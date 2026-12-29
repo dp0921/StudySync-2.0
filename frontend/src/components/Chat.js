@@ -3,10 +3,10 @@
  * CO5: useState, useEffect, useRef hooks; CO6: socket.io real-time events
  */
 import React, { useState, useEffect, useRef } from 'react';
-import { MessageCircle, ChevronRight } from 'lucide-react';
+import { MessageCircle, X } from 'lucide-react';
 import './Chat.css';
 
-export default function Chat({ socket, roomId, userName, isJoined = true }) {
+export default function Chat({ viewer, ownAuthorId, socket, roomId, userName, isJoined = true }) {
   const [messages,    setMessages   ] = useState([]);
   const [input,       setInput      ] = useState('');
   const [typingUsers, setTypingUsers ] = useState(new Set());
@@ -15,6 +15,7 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
   const [unread,      setUnread     ] = useState(0);
   const [chatError,   setChatError  ] = useState('');
 
+  const sheet = useRef(null);
   const bottomRef    = useRef(null);
   const typingTimer  = useRef(null);
   const collapsedRef = useRef(collapsed);
@@ -82,6 +83,11 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
     if (list && !collapsed) list.scrollTop = list.scrollHeight;
   }, [messages, typingUsers, collapsed]);
 
+  useEffect(() => {
+    if (collapsed) sheet.current.close();
+    else sheet.current.showModal();
+  }, [collapsed]);
+
   function toggleChat() {
     setCollapsed((prev) => {
       if (prev) setUnread(0);
@@ -106,7 +112,7 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
   function handleSend(e) {
     e.preventDefault();
     const text = input.trim();
-    if (!text) return;
+    if (viewer || !text || !isJoined) return;
     setChatError('');
     setInput('');
     setIsTyping(false);
@@ -139,17 +145,18 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
         aria-label={collapsed ? 'Show Chat' : 'Hide Chat'}
       >
         <span className="chat__toggle-icon">
-          {collapsed ? <MessageCircle size={18} /> : <ChevronRight size={18} />}
+          <MessageCircle size={16}/> Chat
         </span>
         {collapsed && unread > 0 && (
           <span className="chat__toggle-badge">{unread}</span>
         )}
       </button>
 
-      <aside className="chat">
+      <dialog ref={sheet} className="chat" aria-label="Room chat" onCancel={() => setCollapsed(true)} onClick={e => {if (e.target===sheet.current && e.clientX<sheet.current.getBoundingClientRect().left) setCollapsed(true);}}>
         <div className="chat__header">
-          <span className="chat__title">Chat</span>
+          <span className="chat__title">Room chat</span>
           <span className="chat__count">{messages.length}</span>
+          <button className="chat-close" onClick={toggleChat} aria-label="Close chat"><X size={18}/></button>
         </div>
 
         <div className="chat__messages">
@@ -164,7 +171,7 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
             </div>
           )}
           {messages.map((msg, i) => {
-            const own = msg.userName === userName;
+            const own = ownAuthorId && msg.authorId === ownAuthorId;
             return (
               <div
                 key={msg.id || i}
@@ -172,7 +179,7 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
               >
                 <div className="chat__bubble">
                   <div className="chat__meta">
-                    <span className="chat__name">{own ? 'You' : msg.userName}</span>
+                    <span className="chat__name">{own ? 'You' : msg.authorId ? msg.userName : 'Earlier participant'}</span>
                     <span className="chat__time">
                       {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
@@ -201,7 +208,8 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
             name="message"
             type="text"
             className="chat__input"
-            placeholder="Type a message…"
+            disabled={viewer}
+            placeholder={viewer ? 'Viewer · Read only' : isJoined ? "Type a message…" : "Waiting for connection…"}
             value={input}
             onChange={handleInput}
             onKeyDown={handleKeyDown}
@@ -212,13 +220,13 @@ export default function Chat({ socket, roomId, userName, isJoined = true }) {
             id="chat-send-btn"
             type="submit"
             className="chat__send"
-            disabled={!input.trim()}
+            disabled={viewer || !input.trim() || !isJoined}
             aria-label="Send message"
           >
             ↑
           </button>
         </form>
-      </aside>
+      </dialog>
     </div>
   );
 }

@@ -28,7 +28,7 @@ export function drawCard(ctx, { x0, y0, color, type, text }, isDark = false) {
   ctx.fillStyle = color + (isDark ? '29' : '18');
   ctx.fill();
 
-  ctx.font = '600 15px Inter, system-ui, sans-serif';
+  ctx.font = '600 15px StudyGujarati, Inter, system-ui, sans-serif';
   ctx.fillStyle = isDark ? '#f1f1f1' : '#242424';
   ctx.fillText(text || 'Node', 62, 39, 120);
 
@@ -36,4 +36,45 @@ export function drawCard(ctx, { x0, y0, color, type, text }, isDark = false) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.8;
   ctx.stroke(new Path2D(icons[type.slice(5)] || icons.service));
+}
+
+// Resolve anchors at paint time so endpoints follow node edits.
+export function drawGraph(ctx, f, dark) {
+  ctx.save();
+  ctx.lineWidth=2;
+  ctx.strokeStyle=dark?'#70ddca':'#138276';
+  for (const edge of f.edges) {
+    const a=f.nodes.find(n=>n.id===edge.from), b=f.nodes.find(n=>n.id===edge.to);
+    if (!a || !b) continue;
+    const dx=b.x0-a.x0,dy=b.y0-a.y0;
+    const k=Math.max(Math.abs(dx)/80,Math.abs(dy)/28);
+    if (k<=2) continue;
+    const x=b.x0+80-dx/k,y=b.y0+28-dy/k;
+    ctx.beginPath();
+    ctx.moveTo(a.x0+80,a.y0+28);
+    ctx.lineTo(x,y);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(Math.atan2(dy,dx));
+    ctx.beginPath();
+    ctx.moveTo(-10,-5);
+    ctx.lineTo(0,0);
+    ctx.lineTo(-10,5);
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const n of f.nodes) {
+    ctx.fillStyle=dark?'#19403c':'#e1f5ef';
+    ctx.beginPath();
+    ctx.roundRect(n.x0,n.y0,160,56,12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle=dark?'#ecfffb':'#134842';
+    ctx.font='600 16px StudyGujarati, sans-serif';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(n.label,n.x0+80,n.y0+28,140);
+  }
+  ctx.restore();
 }

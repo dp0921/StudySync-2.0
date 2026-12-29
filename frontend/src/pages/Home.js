@@ -23,7 +23,7 @@ import './Home.css';
 
 export default function Home() {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, error: sessionError } = useAuth();
 
   const [subject, setSubject] = useState('');
   const [topic, setTopic] = useState('');
@@ -101,8 +101,7 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/auth');
+    if (await logout()) navigate('/auth');
   };
 
   return (
@@ -127,6 +126,7 @@ export default function Home() {
               <span className="user-badge__role mono">guest-session</span>
             </div>
           </div>
+          {sessionError && <span role="alert">{sessionError}</span>}
           <button onClick={handleLogout} className="btn-secondary btn-logout">
             <LogOut size={14} /> Logout
           </button>

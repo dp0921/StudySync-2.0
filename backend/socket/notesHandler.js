@@ -50,7 +50,7 @@ function notesHandler(io, socket) {
   });
 
   // Persist updated notes with optimistic concurrency check (baseVersion)
-  socket.on('update-notes', async (payload, ack) => {
+  require('./socketGuard').registerChange(socket,'update-notes', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'notes')) {
       const error = 'Too many note updates. Please slow down.';
       socket.emit('notes-error', { roomId: payload?.roomId, message: error });
@@ -80,6 +80,17 @@ function notesHandler(io, socket) {
         return;
       }
 
+      // Only standalone references outside fenced code are active.
+      let fenced=false, count=0;
+      for (const line of payload.notes.split(/\r?\n/)) {
+        if (line.trim().startsWith('```')) fenced=!fenced;
+        const ref=!fenced && /^\[\[figure:([A-Z0-9_-]{6}):[a-f0-9-]{36}\]\]$/.exec(line.trim());
+        if (ref && (ref[1]!==check.roomId || ++count>32)) {
+          const error='Use up to 32 figure links from this room only.';
+          socket.emit('notes-error',{roomId:check.roomId,message:error});
+          return ack?.({ok:false,error});
+        }
+      }
       const result = await updateRoomNotes({
         roomId: check.roomId,
         notes: payload.notes,

@@ -1,0 +1,17 @@
+.room .fig-toggle,.fig-panel,.room .fig-link{background:var(--panel);color:var(--teal);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.room .fig-toggle{position:absolute;left:16px;top:82px;z-index:6;display:flex;align-items:center;gap:6px;padding:9px 12px;font-weight:600}
+.fig-panel{position:absolute;z-index:18;top:75px;left:12px;max-height:calc(100% - 145px);overflow:auto;width:min(286px,94%);padding:14px;color:var(--ink);overscroll-behavior:contain}
+.fig-panel fieldset{border:0;display:grid;gap:8px;min-width:0;grid-template-columns:100%}
+.fig-panel header,.fig-move{display:flex;justify-content:space-between;align-items:center;gap:4px}
+.fig-panel button,.fig-panel select,.fig-panel summary{padding:7px;background:var(--soft);color:var(--ink);border-radius:7px;cursor:pointer;overflow-wrap:anywhere;font-size:13px;max-width:100%}
+.fig-panel button:hover,.room .fig-link:hover{background:var(--wash)}
+.fig-panel .fig-create{background:var(--teal);color:var(--paper)}
+.fig-panel small{color:var(--muted)}
+.fig-panel label{display:flex;gap:8px;padding:5px;align-items:center}
+.fig-items{max-height:145px;overflow:auto}
+.fig-node{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:4px}
+.fig-move button{flex:1}
+.room .fig-link{width:100%;padding:14px;text-align:left;display:block;margin:18px 0;font-size:14px}
+.fig-link canvas{display:block;width:100%;aspect-ratio:3/1}
+.fig-link span{float:right;font-size:12px}
+.room .fig-return{position:absolute;left:15px;top:125px;background:var(--teal);color:var(--paper);padding:9px;border-radius:9px;z-index:6}

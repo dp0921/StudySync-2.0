@@ -1,0 +1,40 @@
+.room .concept{position:fixed;inset:0;margin:auto;width:min(1090px,96vw);max-height:92dvh;overflow:auto;padding:0;background:var(--paper);color:var(--ink);border-radius:18px;border:1px solid var(--line);font:14px/1.55 StudyGujarati,system-ui,sans-serif}
+.concept::backdrop{background:#10272499}
+.concept header,.concept footer,.concept button{display:flex;align-items:center;gap:10px}
+.concept header,.concept footer{padding:16px 24px;background:var(--panel)}
+.concept header{border-bottom:1px solid var(--line);color:var(--teal)}
+.concept header h2{font-size:21px;color:var(--ink)}
+.concept header button,.concept footer button:nth-child(2){margin-left:auto}
+.concept footer{border-top:1px solid var(--line)}
+.concept button,.concept select,.room .map-fence{background:var(--wash);color:var(--teal);padding:9px 14px;border-radius:8px;font-weight:600}
+.concept button:disabled{opacity:.5;cursor:default}
+.concept .concept-apply{background:var(--teal);color:var(--paper)}
+.concept-layout{display:grid;grid-template-columns:36% 64%}
+.concept-layout section{padding:24px;min-width:0}
+.concept-layout section:first-child{border-right:1px solid var(--line);background:var(--soft)}
+.concept label{display:flex;align-items:center;gap:10px;font-weight:600}
+.concept select{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line)}
+.concept textarea{width:100%;height:320px;border:1px solid var(--line);border-radius:12px;resize:vertical;background:var(--panel);color:var(--ink);padding:15px;font:14px/1.65 monospace;margin:14px 0 6px}
+.concept small{color:var(--muted);display:block;font-size:13px}
+.concept h3{font-size:19px;overflow-wrap:anywhere}
+.concept-sheet{display:grid;place-items:center;text-align:center;background:radial-gradient(#cbded8 1px,transparent 1px) 0 0/20px 20px,#f7faf8;color:#135d53;border:1px solid var(--line);border-radius:12px;margin:14px 0;min-height:300px;overflow:auto}
+.concept-sheet canvas{display:block;width:100%;height:auto}
+.concept-sheet small{color:#415d57}
+.concept p{margin:10px 0;font-weight:600}
+.concept [role=alert]{padding:12px 20px;background:var(--soft);color:var(--danger);overflow-wrap:anywhere}
+.concept [role=alert] button{display:inline-flex;margin:4px 8px}
+@media(max-width:760px){.concept-layout{display:block}.concept-layout section,.concept header,.concept footer{padding:12px}.concept textarea{height:175px}.concept-sheet{min-height:150px}.concept footer{flex-wrap:wrap}.concept button{padding:8px;font-size:12px}}
+
+.concept-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.concept-heading button{font-size:12px;padding:5px 10px}
+.concept-sheet[data-zoom=true]{display:block;max-height:45vh;overflow:auto}
+.concept-sheet[data-zoom=true] canvas{width:1240px;max-width:none}
+.room .concept.generate{width:min(560px,94vw)}
+.generate article{padding:24px}
+.generate strong,.anchor-strip strong{color:var(--teal)}
+.generate pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);margin:14px 0 6px;padding:18px;border-left:3px solid var(--teal);font-size:16px;line-height:1.6;max-height:32vh;overflow:auto}
+.generate article label{display:flex;gap:12px;align-items:flex-start;font-weight:600}
+.generate input{flex:none;margin-top:4px;width:16px;height:16px;accent-color:var(--teal)}
+.anchor-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:14px 24px;border-bottom:1px solid var(--line)}
+.anchor-strip span{background:var(--wash);padding:4px 10px;border-radius:12px;overflow-wrap:anywhere}
+.anchor-strip small{width:100%}

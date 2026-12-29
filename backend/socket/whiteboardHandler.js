@@ -26,6 +26,9 @@ const { consumeSocketRateLimit, requireJoinedRoomMember } = require('./socketGua
 const FLUSH_DELAY_MS = 250;
 const MAX_BATCH_SIZE = 100;
 
+const {authorId}=require('../services/sessions');
+const {registerChange,pendingChanges}=require('./socketGuard');
+const {publish}=require('./collaboration');
 const pendingBuffers = new Map();
 const flushTimers = new Map();
 const roomExpiryCache = new Map();
@@ -53,20 +56,43 @@ async function ensureActiveRoomCached(roomId) {
   return true;
 }
 
+// The room queue owns this buffer. Remove only confirmed writes.
 async function flushPendingInternal(roomId) {
   clearFlushTimer(roomId);
-  const batch = pendingBuffers.get(roomId);
-  if (!batch || batch.length === 0) {
+  const entry = pendingBuffers.get(roomId);
+  if (!entry) return { ok: true, count: 0 };
+  const { io, strokes } = entry;
+  let result;
+  try {
+    result = await appendWhiteboardStrokes({ roomId, strokes });
+    if (!result.ok) throw new Error(result.error);
+    if (entry.failed || result.count !== strokes.length) {
+      const snapshot = await getWhiteboardState(roomId);
+      if (!snapshot) throw new Error('Room expired');
+      io.to(roomId).emit('whiteboard-state', snapshot.strokes);
+    }
+    clearTimeout(entry.expiryTimer);
     pendingBuffers.delete(roomId);
-    return { ok: true, count: 0 };
+    io.to(roomId).emit('board-sync', { pending: false });
+    return result;
+  } catch (err) {
+    entry.failed = true;
+    if (!entry.expiryTimer) {
+      entry.expiryTimer = setTimeout(() => {
+        if (pendingBuffers.get(roomId) === entry) {
+          pendingBuffers.delete(roomId);
+          roomExpiryCache.delete(roomId);
+        }
+      }, Math.max(0, roomExpiryCache.get(roomId) - Date.now()));
+      entry.expiryTimer.unref();
+    }
+    io.to(roomId).emit('whiteboard-error', { roomId, message: 'Board not saved. Retry sync.' });
+    if (result?.notFound || Date.now() >= roomExpiryCache.get(roomId)) {
+      pendingBuffers.delete(roomId);
+      roomExpiryCache.delete(roomId);
+    }
+    throw err;
   }
-  pendingBuffers.delete(roomId);
-
-  const result = await appendWhiteboardStrokes({ roomId, strokes: batch });
-  if (!result.ok && result.notFound) {
-    roomExpiryCache.delete(roomId);
-  }
-  return result;
 }
 
 function flushRoom(roomId) {
@@ -76,8 +102,11 @@ function flushRoom(roomId) {
 }
 
 async function flushAllRooms() {
+  await pendingChanges();
+  await Promise.all([...dispatch.values()]);
   const roomIds = new Set([...pendingBuffers.keys(), ...flushTimers.keys()]);
-  await Promise.all([...roomIds].map((id) => flushRoom(id).catch(() => {})));
+  const results = await Promise.allSettled([...roomIds].map(flushRoom));
+  if (results.some(r => r.status === 'rejected')) throw new Error('Uncommitted board writes');
 }
 
 function scheduleFlush(io, socket, roomId) {
@@ -102,8 +131,80 @@ function scheduleFlush(io, socket, roomId) {
   flushTimers.set(roomId, timer);
 }
 
+// Preserve packet order across asynchronous membership checks. The inner
+// persistence queue also coordinates timer and disconnect flushes.
+const dispatch = new Map();
 function whiteboardHandler(io, socket) {
-  socket.on('get-whiteboard-state', async (payload, ack) => {
+  function ordered(event, handler) {
+    const listen=event==='get-whiteboard-state'?socket.on.bind(socket):registerChange.bind(null,socket);
+    listen(event, (payload, callback) => {
+      const ack = typeof callback === 'function' ? callback : undefined;
+      const id = normalizeRoomId(typeof payload === 'string' ? payload : payload?.roomId);
+      if (!socket.rooms.has(id) && socket.data.joiningRoom !== id) {
+        return handler(payload, ack);
+      }
+      const previous = dispatch.get(id) || Promise.resolve();
+      const work = previous.then(() => handler(payload, ack)).catch(() => {
+        ack?.({ ok: false, error: 'Board operation failed' });
+      }).finally(() => {
+        if (dispatch.get(id) === work) dispatch.delete(id);
+      });
+      dispatch.set(id, work);
+      return work;
+    });
+  }
+
+  const {figureState,previewConcept} = require('../services/roomPersistence');
+  registerChange(socket,'preview-concept',async (request,ack,room)=>{
+    socket.data.mapPreview=null;
+    if (!consumeSocketRateLimit(socket,'boardOps')) return ack({ok:false,error:'Please slow down'});
+    try {
+      const grant=request.grant;
+      const record=require('../services/generation').verify(grant,socket.data.userId,room.roomId,request.base);
+      if (grant!==undefined && (!record || request.target)) return ack({ok:false,error:'Selection expired. Generate again.'});
+      const result=await previewConcept(room.roomId,request,record?.version);
+      const ticket=require('node:crypto').randomUUID();
+      socket.data.mapPreview={...result,grant,ticket,roomId:room.roomId,until:Date.now()+120000};
+      ack({ok:true,...result,ticket});
+    } catch(e) {
+      ack({ok:false,error:e.message.startsWith('Line ') || e.message.startsWith('Figures changed') ||
+        e.message.startsWith('Choose ') || e.message.startsWith('Room limit')?e.message:'Unable to preview this map.'});
+    }
+  });
+  ordered('figure-edit', async (payload, ack) => {
+    if (!consumeSocketRateLimit(socket,'boardOps')) return ack?.({ok:false,error:'Please slow down'});
+    try {
+      const check = await requireJoinedRoomMember(socket,payload?.roomId);
+      if (!check.ok) return ack?.({ok:false,error:check.error});
+      const id = check.roomId;
+      await enqueueRoomOp(id,async () => {
+        await flushPendingInternal(id);
+        let prepared=null,sourceVersion;
+        if (payload.action==='concept') {
+          const draft=socket.data.mapPreview;
+          socket.data.mapPreview=null;
+          if (!draft || draft.roomId!==id || draft.ticket!==payload.ticket ||
+              draft.base!==payload.base || draft.until<Date.now()) {
+            return ack({ok:false,error:'Preview expired or changed. Preview again.'});
+          }
+          if (draft.grant) {
+            const record=require('../services/generation').verify(draft.grant,socket.data.userId,id,draft.base,true);
+            if (!record) return ack({ok:false,error:'Selection expired. Generate again.'});
+            sourceVersion=record.version;
+          }
+          prepared=draft.figure;
+        }
+        const {strokes,...state} = await figureState(id,{...payload,actor:authorId(id,socket.data.userId)},prepared,sourceVersion);
+        if (!state.ok) return ack?.(state);
+        if (strokes) io.to(id).emit('whiteboard-state',strokes);
+        io.to(id).emit('figure-state',state);
+        if (['remove','undo','rename','concept'].includes(payload.action)) await publish(io,id);
+        ack?.({ok:true});
+      });
+    } catch { ack?.({ok:false,error:'Figure save failed. Check connection.'}); }
+  });
+
+  ordered('get-whiteboard-state', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'roomOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -129,6 +230,7 @@ function whiteboardHandler(io, socket) {
           return;
         }
         socket.emit('whiteboard-state', state.strokes);
+        socket.emit('figure-state',await figureState(check.roomId));
         ack?.({ ok: true, strokes: state.strokes, version: state.version });
       });
     } catch (err) {
@@ -140,7 +242,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('drawing', async (data, ack) => {
+  ordered('drawing', async (data, ack) => {
     if (!consumeSocketRateLimit(socket, 'drawing')) {
       const error = 'Drawing rate limit exceeded. Please slow down.';
       socket.emit('whiteboard-error', { roomId: data?.roomId, message: error });
@@ -170,26 +272,23 @@ function whiteboardHandler(io, socket) {
         return;
       }
 
-      if (!pendingBuffers.has(check.roomId)) {
-        pendingBuffers.set(check.roomId, []);
-      }
-      const buf = pendingBuffers.get(check.roomId);
-      buf.push(stroke);
-
-      socket.to(check.roomId).emit('draw-update', stroke);
-
-      if (buf.length >= MAX_BATCH_SIZE) {
-        const flushRes = await flushRoom(check.roomId);
-        if (!flushRes.ok) {
-          socket.emit('whiteboard-error', { roomId: check.roomId, message: flushRes.error });
-          ack?.(flushRes);
-          return;
+      stroke.authorId=authorId(check.roomId,socket.data.userId);
+      stroke.strokeId ||= require('node:crypto').randomUUID();
+      stroke.segmentId ||= require('node:crypto').randomUUID();
+      await enqueueRoomOp(check.roomId, async () => {
+        const id = check.roomId;
+        if (pendingBuffers.get(id)?.failed) await flushPendingInternal(id);
+        const current = pendingBuffers.get(id) || { io, strokes: [] };
+        if (!current.strokes.some(item => item.segmentId === stroke.segmentId)) {
+          if (!current.strokes.length) io.to(id).emit('board-sync', { pending: true });
+          current.strokes.push(stroke);
+          pendingBuffers.set(id, current);
+          socket.to(id).emit('draw-update', stroke);
         }
-      } else {
-        scheduleFlush(io, socket, check.roomId);
-      }
-
-      ack?.({ ok: true, buffered: true });
+        if (current.strokes.length >= MAX_BATCH_SIZE) await flushPendingInternal(id);
+        else scheduleFlush(io, socket, id);
+        ack?.({ ok: true, buffered: true, segmentId: stroke.segmentId });
+      });
     } catch (err) {
       const message = err instanceof PersistenceUnavailableError
         ? err.message
@@ -199,7 +298,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('stroke-end', async (payload, ack) => {
+  ordered('stroke-end', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -228,7 +327,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('undo-stroke', async (payload, ack) => {
+  ordered('undo-stroke', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -245,7 +344,7 @@ function whiteboardHandler(io, socket) {
 
       await enqueueRoomOp(check.roomId, async () => {
         await flushPendingInternal(check.roomId);
-        const res = await undoWhiteboardStroke(check.roomId);
+        const res = await undoWhiteboardStroke(check.roomId,authorId(check.roomId,socket.data.userId));
         if (!res.ok) {
           roomExpiryCache.delete(check.roomId);
           socket.emit('whiteboard-error', { roomId: check.roomId, message: res.error });
@@ -266,7 +365,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('move-stroke', async (payload, ack) => {
+  ordered('move-stroke', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -286,6 +385,7 @@ function whiteboardHandler(io, socket) {
         const res = await moveWhiteboardStrokeGroup({
           roomId: check.roomId,
           strokeId: payload?.strokeId,
+          actor:authorId(check.roomId,socket.data.userId),
           dx: payload?.dx,
           dy: payload?.dy
         });
@@ -309,7 +409,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('update-stroke', async (payload, ack) => {
+  ordered('update-stroke', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -329,6 +429,7 @@ function whiteboardHandler(io, socket) {
         const res = await updateWhiteboardStrokeGroup({
           roomId: check.roomId,
           strokeId: payload?.strokeId,
+          actor:authorId(check.roomId,socket.data.userId),
           strokes: payload?.strokes
         });
         if (!res.ok) {
@@ -351,7 +452,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('delete-stroke', async (payload, ack) => {
+  ordered('delete-stroke', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -390,7 +491,7 @@ function whiteboardHandler(io, socket) {
     }
   });
 
-  socket.on('clear-board', async (payload, ack) => {
+  ordered('clear-board', async (payload, ack) => {
     if (!consumeSocketRateLimit(socket, 'boardOps')) {
       ack?.({ ok: false, error: 'Rate limit exceeded. Please slow down.' });
       return;
@@ -405,12 +506,8 @@ function whiteboardHandler(io, socket) {
         return;
       }
 
-      clearFlushTimer(check.roomId);
-      pendingBuffers.delete(check.roomId);
-
       await enqueueRoomOp(check.roomId, async () => {
-        clearFlushTimer(check.roomId);
-        pendingBuffers.delete(check.roomId);
+        await flushPendingInternal(check.roomId);
         const res = await clearWhiteboard(check.roomId);
         if (!res.ok) {
           roomExpiryCache.delete(check.roomId);
@@ -419,6 +516,8 @@ function whiteboardHandler(io, socket) {
           return;
         }
         io.to(check.roomId).emit('board-cleared');
+        await publish(io,check.roomId);
+        io.to(check.roomId).emit('figure-state',await figureState(check.roomId));
         ack?.({ ok: true, version: res.version });
       });
     } catch (err) {

@@ -1,0 +1,23 @@
+.room .team-open,.team button,.team nav,.team header,.team-row{display:flex;align-items:center;gap:8px}
+.room .team-open,.team button,.team select{padding:8px 12px;border-radius:8px;background:var(--wash);color:var(--teal);font-weight:600}
+.room .team-open{flex:none}
+.room .team{position:fixed;inset:0;margin:auto;width:min(540px,95vw);max-height:90dvh;overflow:auto;padding:24px;background:var(--paper);color:var(--ink);border-radius:18px;border:1px solid var(--line);font:14px/1.5 StudyGujarati,system-ui,sans-serif;overflow-wrap:anywhere}
+.team::backdrop{background:#10272498}
+.team header strong{font-size:22px}
+.team header button,.team-row> :last-child{margin-left:auto}
+.team header span,.team-row span{background:var(--wash);color:var(--teal);text-transform:capitalize;padding:4px 9px;border-radius:15px;font-size:12px;font-weight:600;flex:none}
+.team nav{margin:18px 0 10px}
+.team nav button{flex:1;justify-content:center}
+.team nav button[aria-pressed=true],.team form button{background:var(--teal);color:var(--paper)}
+.team section,.team article{margin:14px 0;background:var(--panel);padding:16px;border:1px solid var(--line);border-radius:12px}
+.team select,.team textarea{border:1px solid var(--line);font:inherit;max-width:100%}
+.team section select,.team textarea{width:100%;margin:6px 0}
+.team textarea{resize:vertical;padding:10px;border-radius:8px;color:var(--ink);background:var(--paper)}
+.team p,.team small{color:var(--muted);font-size:13px;margin:12px 0}
+.team .team-row small{display:block;margin:0}
+.team-row{padding:10px 0}
+.team form{margin:8px 0}
+.team-msg{padding:10px 0;border-top:1px solid var(--line);white-space:pre-wrap}
+.team button:disabled{opacity:.55}
+.team p[role=alert]{color:var(--danger)}
+@media(max-width:600px){.team-open span,.room__foot .desk-save svg{display:none}.room .team-open{padding:8px}.room .team{padding:16px}.room .room__foot{gap:6px}}

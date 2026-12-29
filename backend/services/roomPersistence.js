@@ -144,6 +144,9 @@ function sanitizeStroke(raw) {
     size: Number.isFinite(sizeNum) && sizeNum >= 1 ? Math.min(sizeNum, 100) : 3,
     type
   };
+  if (typeof raw.segmentId === 'string' && /^[a-zA-Z0-9_-]{12,80}$/.test(raw.segmentId)) {
+    stroke.segmentId = raw.segmentId;
+  }
   if (typeof raw.strokeId === 'string' && raw.strokeId.trim()) {
     stroke.strokeId = raw.strokeId.trim().slice(0, 128);
   }
@@ -428,102 +431,78 @@ async function getWhiteboardState(roomId) {
 async function appendWhiteboardStrokes({ roomId, strokes }) {
   ensurePersistenceAvailable();
   const id = normalizeRoomId(roomId);
-  const validStrokes = (strokes || []).map(sanitizeStroke).filter(Boolean);
-  if (validStrokes.length === 0) {
-    return { ok: true, count: 0 };
+  const unique = new Map();
+  for (const raw of strokes) {
+    const stroke = sanitizeStroke(raw);
+    if (!stroke) return { ok: false, error: 'Invalid stroke' };
+    stroke.segmentId ||= require('node:crypto').randomUUID();
+    stroke.authorId=raw.authorId;
+    unique.set(stroke.segmentId, stroke);
   }
-
+  const ids = [...unique.keys()];
+  const missing = { ok: false, notFound: true, error: 'Room not found or expired' };
+  // Receipts survive erase, undo and clear until the room expires. A delayed
+  // delivery must not recreate content already removed by the group.
   if (getStorageMode() === 'mongodb') {
-    const updated = await Room.findOneAndUpdate(
-      activeRoomFilter(id),
-      {
-        $push: { whiteboardStrokes: { $each: validStrokes } },
-        $inc: { whiteboardVersion: 1 }
-      },
-      { new: true, select: 'whiteboardVersion' }
-    ).lean();
-
-    if (!updated) {
-      return { ok: false, notFound: true, error: 'Room not found or expired' };
+    let pending = ids;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const updated = await Room.findOneAndUpdate(
+        { ...activeRoomFilter(id), segmentReceipts: { $nin: pending } },
+        {
+          $push: {
+            whiteboardStrokes: { $each: pending.map(key => unique.get(key)) },
+            segmentReceipts: { $each: pending }
+          },
+          $inc: { whiteboardVersion: 1 }
+        }, { new: true, select: 'whiteboardVersion' }
+      ).lean();
+      if (updated) return { ok: true, count: pending.length, version: updated.whiteboardVersion };
+      const room = await Room.findOne(activeRoomFilter(id)).select('+segmentReceipts whiteboardVersion').lean();
+      if (!room) return missing;
+      const recorded = new Set(room.segmentReceipts);
+      pending = ids.filter(key => !recorded.has(key));
+      if (!pending.length) return { ok: true, count: 0, version: room.whiteboardVersion };
     }
-    return { ok: true, count: validStrokes.length, version: updated.whiteboardVersion };
+    return { ok: false, error: 'Concurrent board update. Retry.' };
   }
-
   const room = getActiveMemRoom(id);
-  if (!room) {
-    return { ok: false, notFound: true, error: 'Room not found or expired' };
+  if (!room) return missing;
+  room.segmentReceipts ||= new Set();
+  const pending = ids.filter(key => !room.segmentReceipts.has(key));
+  for (const key of pending) {
+    room.segmentReceipts.add(key);
+    room.whiteboardStrokes.push(unique.get(key));
   }
-  room.whiteboardStrokes.push(...validStrokes);
-  room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
-  return { ok: true, count: validStrokes.length, version: room.whiteboardVersion };
+  if (pending.length) room.whiteboardVersion++;
+  return { ok: true, count: pending.length, version: room.whiteboardVersion };
 }
 
-async function undoWhiteboardStroke(roomId) {
-  ensurePersistenceAvailable();
-  const id = normalizeRoomId(roomId);
-
-  if (getStorageMode() === 'mongodb') {
-    const room = await Room.findOne(activeRoomFilter(id))
-      .select('whiteboardStrokes whiteboardVersion')
-      .lean();
-    if (!room) {
-      return { ok: false, notFound: true, error: 'Room not found or expired' };
-    }
-    const strokes = room.whiteboardStrokes || [];
-    if (strokes.length === 0) {
-      return { ok: true, changed: false, strokes: [], version: room.whiteboardVersion || 0 };
-    }
-
-    const lastStroke = strokes[strokes.length - 1];
-    const pullCondition = lastStroke.strokeId
-      ? { strokeId: lastStroke.strokeId }
-      : { _id: lastStroke._id };
-
-    const updated = await Room.findOneAndUpdate(
-      activeRoomFilter(id),
-      {
-        $pull: { whiteboardStrokes: pullCondition },
-        $inc: { whiteboardVersion: 1 }
-      },
-      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
-    ).lean();
-
-    if (!updated) {
-      return { ok: false, notFound: true, error: 'Room not found or expired' };
-    }
-
-    return {
-      ok: true,
-      changed: true,
-      strokes: updated.whiteboardStrokes || [],
-      version: updated.whiteboardVersion || 0
-    };
+async function undoWhiteboardStroke(roomId, actor) {
+  const id=normalizeRoomId(roomId);
+  const room=await findActiveRoom(id,'whiteboardStrokes whiteboardVersion figures');
+  if (!room) return {ok:false,notFound:true,error:'Room not found or expired'};
+  const strokes=room.whiteboardStrokes||[];
+  const version=room.whiteboardVersion||0;
+  // Mixed, legacy, peer-edited and linked groups are never destructively undone.
+  const protectedIds=new Set((room.figures||[]).flatMap(f=>f.members));
+  for (const s of strokes) {
+    if (!s.authorId || s.authorId!==actor || s.peerEdited) protectedIds.add(s.strokeId);
   }
-
-  const room = getActiveMemRoom(id);
-  if (!room) {
-    return { ok: false, notFound: true, error: 'Room not found or expired' };
-  }
-  const strokes = room.whiteboardStrokes;
-  if (strokes.length === 0) {
-    return { ok: true, changed: false, strokes: [], version: room.whiteboardVersion || 0 };
-  }
-  const lastStrokeId = strokes[strokes.length - 1].strokeId;
-  if (lastStrokeId) {
-    room.whiteboardStrokes = strokes.filter((s) => s.strokeId !== lastStrokeId);
+  const target=strokes.slice().reverse().find(s=>s.strokeId && !protectedIds.has(s.strokeId));
+  if (!target) return {ok:true,changed:false,strokes,version};
+  const next=strokes.filter(s=>s.strokeId!==target.strokeId);
+  if (getStorageMode()==='mongodb') {
+    const result=await Room.updateOne({...activeRoomFilter(id),whiteboardVersion:version},
+      {$pull:{whiteboardStrokes:{strokeId:target.strokeId,authorId:actor}},$inc:{whiteboardVersion:1}});
+    if (!result.matchedCount) return {ok:false,error:'Board changed. Retry undo.'};
   } else {
-    strokes.pop();
+    room.whiteboardStrokes=next;
+    room.whiteboardVersion=version+1;
   }
-  room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
-  return {
-    ok: true,
-    changed: true,
-    strokes: room.whiteboardStrokes,
-    version: room.whiteboardVersion
-  };
+  return {ok:true,changed:true,strokes:next,version:version+1};
 }
 
-async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy }) {
+async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy, actor }) {
   ensurePersistenceAvailable();
   const id = normalizeRoomId(roomId);
   const sid = typeof strokeId === 'string' ? strokeId.trim().slice(0, 128) : '';
@@ -546,7 +525,7 @@ async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy }) {
         return s;
       }
       changed = true;
-      return { ...s, x0: nx0, y0: ny0, x1: nx1, y1: ny1 };
+      return { ...s, peerEdited:s.peerEdited || s.authorId!==actor, x0: nx0, y0: ny0, x1: nx1, y1: ny1 };
     });
     return { changed, next };
   };
@@ -598,7 +577,7 @@ async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy }) {
   };
 }
 
-async function updateWhiteboardStrokeGroup({ roomId, strokeId, strokes }) {
+async function updateWhiteboardStrokeGroup({ roomId, strokeId, strokes, actor }) {
   ensurePersistenceAvailable();
   const id = normalizeRoomId(roomId);
   const sid = typeof strokeId === 'string' ? strokeId.trim().slice(0, 128) : '';
@@ -613,6 +592,10 @@ async function updateWhiteboardStrokeGroup({ roomId, strokeId, strokes }) {
   const replaceInList = (existing) => {
     const firstIdx = existing.findIndex((s) => s.strokeId === sid);
     if (firstIdx === -1) return { changed: false, next: existing };
+    const group=existing.filter(s=>s.strokeId===sid);
+    const authorId=group[0].authorId;
+    const peerEdited=actor!==authorId || group.some(s=>s.authorId!==authorId || s.peerEdited);
+    for (const mark of sanitized) Object.assign(mark,{authorId,peerEdited});
     const without = existing.filter((s) => s.strokeId !== sid);
     const next = [
       ...without.slice(0, firstIdx),
@@ -723,8 +706,8 @@ async function clearWhiteboard(roomId) {
     const updated = await Room.findOneAndUpdate(
       activeRoomFilter(id),
       {
-        $set: { whiteboardStrokes: [] },
-        $inc: { whiteboardVersion: 1 }
+        $set: { whiteboardStrokes: [], figures: [], figureUndo:null },
+        $inc: { whiteboardVersion: 1, figureVersion: 1 }
       },
       { new: true, select: 'whiteboardVersion' }
     ).lean();
@@ -740,6 +723,7 @@ async function clearWhiteboard(roomId) {
     return { ok: false, notFound: true, error: 'Room not found or expired' };
   }
   room.whiteboardStrokes = [];
+  room.figures=[]; room.figureUndo=null; room.figureVersion=(room.figureVersion||0)+1;
   room.whiteboardVersion = (room.whiteboardVersion || 0) + 1;
   return { ok: true, version: room.whiteboardVersion };
 }
@@ -810,4 +794,51 @@ module.exports = {
   clearWhiteboard,
   getChatHistory,
   appendChatMessage
+};
+
+const graph = require('./figures');
+module.exports.previewConcept = async (id,request,sourceVersion)=>{
+  const room=await findActiveRoom(id,'figures figureVersion notesVersion');
+  if (sourceVersion!==undefined && sourceVersion!==(room?.notesVersion||0)) throw Error('Figures changed or notes updated. Generate again.');
+  if (!room) throw Error('Room unavailable');
+  return require('./conceptMap').preview(room,request);
+};
+
+module.exports.figureState = async (id, change, prepared=null, sourceVersion) => {
+  const room = await findActiveRoom(id,'figures figureVersion notesVersion +figureUndo whiteboardVersion whiteboardStrokes');
+  if (!room) return {ok:false,error:'Room unavailable'};
+  if (sourceVersion!==undefined && sourceVersion!==(room.notesVersion||0)) return {ok:false,error:'Notes changed. Generate again.'};
+  let update;
+  if (change) {
+    try {
+      update = graph.edit({...room, whiteboardStrokes:(room.whiteboardStrokes||[]).map(s=>({...s}))},{...change,prepared});
+    } catch (e) { return {ok:false,error:e.message}; }
+    if (getStorageMode()==='mongodb') {
+      const match = v => v || {$in:[0,null]};
+      const result = await Room.updateOne({...activeRoomFilter(id),figureVersion:match(room.figureVersion),
+        ...(sourceVersion===undefined?{}:{notesVersion:match(sourceVersion)}),
+        whiteboardVersion:match(room.whiteboardVersion)},{$set:update});
+      if (!result.matchedCount) return {ok:false,error:'Board changed. Reload figures.'};
+    }
+    Object.assign(room,update);
+  }
+  return {ok:true,roomId:id,version:room.figureVersion||0,
+    figures:graph.project(room.figures||[],room.whiteboardStrokes||[]),
+    undoAuthor:room.figureUndo?.actor,
+    canUndo:room.figureUndo?.board===(room.whiteboardVersion||0),
+    strokes:update?.whiteboardStrokes};
+};
+
+// Invoked only by the serialized socket mutation policy. Never accept a
+// client-supplied update document here.
+module.exports.saveCollaboration = async (id, fields) => {
+  ensurePersistenceAvailable();
+  if (getStorageMode()==='mongodb') {
+    const result=await Room.updateOne(activeRoomFilter(id),{$set:fields});
+    return !!result.matchedCount;
+  }
+  const room=getActiveMemRoom(id);
+  if (!room) return false;
+  Object.assign(room,fields);
+  return true;
 };
