@@ -25,7 +25,7 @@ export default function GenerateSelection({enabled,editor,source,mapEditor,roomI
       report('In Write, highlight 8–1,200 characters of saved notes. Leave part of the document unselected.');
       return;
     }
-    setExcerpt({roomId,start,end,text,version,base});
+    setExcerpt({roomId: String(roomId || '').trim().toUpperCase(),start,end,text,version,base});
     try {
       const {data}=await getMapProvider();
       if (!controller.signal.aborted) mode(data.provider);

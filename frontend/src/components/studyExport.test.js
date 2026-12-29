@@ -1,5 +1,5 @@
-jest.mock('jspdf',()=>({jsPDF:jest.fn()}));
 import {picture,sections} from './studyExport';
+jest.mock('jspdf',()=>({jsPDF:jest.fn()}));
 const id='12345678-aaaa-4bbb-bccc-123456789012';
 const room='ABCDEF';
 const item={id,title:'Diagram'};

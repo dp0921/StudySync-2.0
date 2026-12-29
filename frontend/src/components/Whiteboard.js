@@ -688,7 +688,11 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (!visible || document.activeElement !== canvasRef.current) return;
+      if (!visible) return;
+      const activeEl = document.activeElement;
+      const inWhiteboard = activeEl === canvasRef.current ||
+        (wbRef.current?.contains(activeEl) && !activeEl?.closest('textarea, input, select, dialog'));
+      if (!inWhiteboard) return;
 
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         if (e.key === '=' || e.key === '+') {
@@ -708,7 +712,7 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
         }
       }
 
-      if (locked) return;
+      if (locked || activeEl !== canvasRef.current) return;
 
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
@@ -979,13 +983,13 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
       const pos=getVirtualPos(e);
       drag.dx=pos.x-drag.start.x;
       drag.dy=pos.y-drag.start.y;
-      redrawAll(allStrokes.current,pan,scale,null);
+      redrawAll(allStrokes.current,panRef.current,scaleRef.current,null);
       return;
     }
     if (panOverride.current) {
       const curr = getPos(e);
       const prev = lastPos.current;
-      setPan((p) => ({ x: p.x + (curr.x - prev.x), y: p.y + (curr.y - prev.y) }));
+      panBy(curr.x - prev.x, curr.y - prev.y);
       lastPos.current = curr;
       return;
     }
@@ -1082,7 +1086,7 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
       nodeDrag.current=null;
       if (version!==graph.version) fail('Figures changed. Review before moving again.');
       else if (dx || dy) edit({action:'move',id,node,dx,dy});
-      redrawAll(allStrokes.current,pan,scale,null);
+      redrawAll(allStrokes.current,panRef.current,scaleRef.current,null);
       return;
     }
     if (panOverride.current) {
@@ -1618,6 +1622,7 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
           onPointerDown={(event) => {
             if (!loaded || expired) return;
             if (event.pointerType === 'touch') {
+              try { event.currentTarget.setPointerCapture(event.pointerId); } catch (_) {}
               touchPointersRef.current.set(event.pointerId, getPos(event));
               if (touchPointersRef.current.size === 2) {
                 if (drawing.current && !hasStrokeSegments.current) {
@@ -1629,6 +1634,35 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
                   outbox.flush();
                   hasStrokeSegments.current = false;
                   currentStrokeIdRef.current = null;
+                }
+                if (resizingRef.current) {
+                  const { strokeId, origStrokes } = resizingRef.current;
+                  let idx = 0;
+                  allStrokes.current = allStrokes.current.map((s) =>
+                    s.strokeId === strokeId ? origStrokes[idx++] || s : s
+                  );
+                  resizingRef.current = null;
+                  setIsDraggingItem(false);
+                  redrawAll(allStrokes.current, panRef.current, scaleRef.current, null);
+                }
+                if (draggingSelection.current) {
+                  const { x: dx, y: dy } = dragTotalDelta.current;
+                  const sid = selectedRef.current;
+                  if (sid && (dx || dy)) {
+                    allStrokes.current = allStrokes.current.map((s) =>
+                      s.strokeId === sid
+                        ? { ...s, x0: s.x0 - dx, y0: s.y0 - dy, x1: s.x1 - dx, y1: s.y1 - dy }
+                        : s
+                    );
+                    redrawAll(allStrokes.current, panRef.current, scaleRef.current, null);
+                  }
+                  draggingSelection.current = false;
+                  dragTotalDelta.current = { x: 0, y: 0 };
+                  setIsDraggingItem(false);
+                }
+                if (nodeDrag.current) {
+                  nodeDrag.current = null;
+                  redrawAll(allStrokes.current, panRef.current, scaleRef.current, null);
                 }
                 if (panOverride.current) {
                   panOverride.current = false;
@@ -1646,7 +1680,7 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
             }
             if (!event.isPrimary) return;
             event.currentTarget.focus({preventScroll:true});
-            event.currentTarget.setPointerCapture(event.pointerId);
+            try { event.currentTarget.setPointerCapture(event.pointerId); } catch (_) {}
             onMouseDown(event);
           }}
           onPointerMove={(event) => {

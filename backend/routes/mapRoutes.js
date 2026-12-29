@@ -1,7 +1,7 @@
 'use strict';
 const {authMiddleware}=require('../middleware/authMiddleware');
 const {isValidRoomId}=require('../middleware/validators');
-const {checkRoomAccess}=require('../services/roomPersistence');
+const {checkRoomAccess,normalizeRoomId}=require('../services/roomPersistence');
 const {roleFor}=require('../socket/socketGuard');
 const {active}=require('../services/sessions');
 const budget=require('../services/generation');
@@ -16,7 +16,8 @@ module.exports=function mapRoutes(provider) {
     const reject=(status,message)=>res.status(status).json({success:false,message});
     if (provider==='off') return reject(503,'Generation is disabled.');
     const p=req.body||{};
-    if (!isValidRoomId(p.roomId) || p.provider!==provider || p.consent!==true ||
+    const roomId=normalizeRoomId(p.roomId);
+    if (!isValidRoomId(roomId) || p.provider!==provider || p.consent!==true ||
         !Number.isSafeInteger(p.base) || !Number.isSafeInteger(p.version) ||
         Object.keys(p).some(k=>!['roomId','start','end','text','version','base','consent','provider'].includes(k)))
       return reject(400,'Check the selection and opt in again.');
@@ -25,7 +26,7 @@ module.exports=function mapRoutes(provider) {
     res.once('close',()=>{if (!res.writableEnded) controller.abort();});
     let reserved=false;
     async function allowed() {
-      const {room}=await checkRoomAccess(p.roomId,user,'roomId createdBy creatorName participants editors restricted notes notesVersion figureVersion');
+      const {room}=await checkRoomAccess(roomId,user,'roomId createdBy creatorName participants editors restricted notes notesVersion figureVersion');
       if (!room || roleFor(room,user)==='viewer' || !await active(req.session)) return 403;
       if (p.base!==(room.figureVersion||0) || !budget.selection(room,p)) return 409;
       return 200;
@@ -41,7 +42,7 @@ module.exports=function mapRoutes(provider) {
       status=await allowed();
       if (status!==200) return reject(status,'Access or source changed. Select again.');
       if (controller.signal.aborted) return;
-      const grant=budget.issue({user,roomId:p.roomId,base:p.base,version:p.version});
+      const grant=budget.issue({user,roomId,base:p.base,version:p.version});
       return res.json({success:true,data:{...result,grant,base:p.base,version:p.version,provider}});
     } catch(e) {
       if (!res.destroyed) return reject(e.message==='Provider timeout'?504:502,

@@ -1,3 +1,4 @@
+/* global globalThis */
 import { createNoteWriter, cleanDrafts } from './noteWriter';
 import { createBoardOutbox } from './boardOutbox';
 
