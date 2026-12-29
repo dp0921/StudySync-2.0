@@ -5,7 +5,7 @@
 
 'use strict';
 
-const { normalizeRoomId, checkRoomAccess } = require('../services/roomPersistence');
+const { normalizeRoomId, checkRoomAccess, ensurePersistenceAvailable } = require('../services/roomPersistence');
 const { isValidRoomId } = require('../middleware/validators');
 
 const BUCKET_LIMITS = {
@@ -82,6 +82,43 @@ module.exports = {
 // Serialize permission decisions and commits together, including asynchronous
 // board flushes. This is separate from the persistence queue used inside saves.
 const changes = new Map();
+const ACCESS_CACHE_TTL_MS = 2000;
+const ACCESS_CACHE_EVENTS = new Set(['drawing', 'typing-start', 'typing-stop']);
+const roomAccessCache = new Map();
+
+function invalidateRoomAccessCache(roomId) {
+  const id = normalizeRoomId(roomId);
+  if (id) roomAccessCache.delete(id);
+}
+
+async function resolveChangeRoom(id, userId, allowCache) {
+  if (allowCache) {
+    ensurePersistenceAvailable();
+    const cached = roomAccessCache.get(id);
+    const now = Date.now();
+    if (cached && now - cached.cachedAt < ACCESS_CACHE_TTL_MS && cached.expiresAtMs > now) {
+      const uid = String(userId || '');
+      const r = cached.room;
+      const isMember = Boolean(uid) && (
+        r.createdBy === uid ||
+        (r.participants || []).some((p) => p.user && p.user.toString() === uid)
+      );
+      if (isMember) return r;
+    }
+  }
+  const { room } = await checkRoomAccess(id, userId, 'roomId createdBy participants restricted editors expiresAt');
+  if (!room) {
+    roomAccessCache.delete(id);
+    return null;
+  }
+  roomAccessCache.set(id, {
+    room,
+    expiresAtMs: new Date(room.expiresAt).getTime(),
+    cachedAt: Date.now()
+  });
+  return room;
+}
+
 function roleFor(room, user) {
   const id=String(user);
   if (String(room.createdBy) === id) return 'owner';
@@ -98,7 +135,7 @@ function registerChange(socket,event,handler) {
     const work=prior.then(async()=>{
       const check=await requireJoinedRoomMember(socket,id,{verifyDb:false});
       if (!check.ok || socket.connected===false) return ack({ok:false,error:check.error||'Disconnected'});
-      const {room}=await checkRoomAccess(id,socket.data.userId,'roomId createdBy participants restricted editors expiresAt');
+      const room=await resolveChangeRoom(id,socket.data.userId,ACCESS_CACHE_EVENTS.has(event));
       if (!room) return ack({ok:false,error:'Room unavailable or expired'});
       const role=roleFor(room,socket.data.userId);
       if (role==='viewer' || (['clear-board','set-role'].includes(event) && role!=='owner'))
@@ -112,4 +149,5 @@ function registerChange(socket,event,handler) {
 }
 module.exports.roleFor=roleFor;
 module.exports.registerChange=registerChange;
+module.exports.invalidateRoomAccessCache=invalidateRoomAccessCache;
 module.exports.pendingChanges=()=>Promise.all([...changes.values()]);

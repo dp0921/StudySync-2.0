@@ -2,7 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {authorId}=require('../services/sessions');
 const {findActiveRoom,saveCollaboration}=require('../services/roomPersistence');
-const {roleFor,registerChange,consumeSocketRateLimit,requireJoinedRoomMember}=require('./socketGuard');
+const {roleFor,registerChange,invalidateRoomAccessCache,consumeSocketRateLimit,requireJoinedRoomMember}=require('./socketGuard');
 const selection='roomId participants createdBy restricted editors doubts figures';
 function view(room) {
   const seen=new Set();
@@ -46,6 +46,7 @@ function attach(io,socket) {
     else editors.delete(String(target.user));
     if (!await saveCollaboration(id,{restricted:true,editors:[...editors]}))
       return ack({ok:false,error:'Room expired'});
+    invalidateRoomAccessCache(id);
     console.info(JSON.stringify({event:'role-change',role:p.role,actorRole:'owner',at:new Date().toISOString()}));
     await publish(io,id);
     ack({ok:true});
