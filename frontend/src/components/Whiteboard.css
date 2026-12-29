@@ -1,14 +1,11 @@
-/* ============================================================
-   StudySync — Whiteboard.css
-   Infinite Moveable Interactive Canvas + Hand Hover Glow + Figma Text Window
-   ============================================================ */
-
 .wb {
   width: 100%;
   height: 100%;
   position: relative;
   container-type: size;
   background-color: var(--canvas-bg);
+  --canvas-bg: var(--board);
+  --canvas-dot: var(--dot);
   --cx: 50%;
   --cy: 50%;
 }
@@ -18,69 +15,9 @@
   inset: 0;
   overflow: hidden;
   background-color: var(--canvas-bg);
-  background-image: radial-gradient(var(--canvas-dot) 1.15px, transparent 1.15px);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 22px 22px;
   transition: box-shadow 0.25s ease;
-}
-
-/* ── Entire-Canvas Glowing Hover Layers ── */
-.wb__glow-spotlight,
-.wb__glow-dots {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.22s ease;
-}
-
-.wb__glow-spotlight {
-  z-index: 1;
-  background: radial-gradient(
-    380px circle at var(--cx) var(--cy),
-    rgba(40, 102, 223, 0.13),
-    rgba(0, 169, 229, 0.06) 42%,
-    transparent 74%
-  );
-}
-
-.wb__glow-dots {
-  z-index: 1;
-  background-image: radial-gradient(rgba(0, 169, 229, 0.72) 1.4px, transparent 1.4px);
-  -webkit-mask-image: radial-gradient(230px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
-  mask-image: radial-gradient(230px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
-}
-
-.wb[data-hover='true'] .wb__glow-spotlight,
-.wb[data-hover='true'] .wb__glow-dots {
-  opacity: 1;
-}
-
-.wb[data-hover='true'] .wb__area {
-  box-shadow:
-    inset 0 0 36px rgba(40, 102, 223, 0.10),
-    inset 0 0 0 1px rgba(40, 102, 223, 0.22);
-}
-
-.wb[data-hover='true'][data-hand='true'] .wb__glow-spotlight {
-  background: radial-gradient(
-    460px circle at var(--cx) var(--cy),
-    rgba(0, 169, 229, 0.24),
-    rgba(40, 102, 223, 0.14) 38%,
-    rgba(122, 90, 248, 0.05) 60%,
-    transparent 78%
-  );
-}
-
-.wb[data-hover='true'][data-hand='true'] .wb__glow-dots {
-  background-image: radial-gradient(rgba(0, 169, 229, 0.95) 1.75px, transparent 1.75px);
-  -webkit-mask-image: radial-gradient(290px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
-  mask-image: radial-gradient(290px circle at var(--cx) var(--cy), #000 0%, transparent 100%);
-}
-
-.wb[data-hover='true'][data-hand='true'] .wb__area {
-  box-shadow:
-    inset 0 0 54px rgba(0, 169, 229, 0.20),
-    inset 0 0 0 1.5px rgba(0, 169, 229, 0.45);
 }
 
 .wb__canvas {
@@ -204,7 +141,7 @@
 }
 
 .wb .wb__style {
-  display: none;
+  display: inline-flex;
 }
 
 .wb button:not(:disabled):hover {
@@ -357,43 +294,49 @@
   font-weight: 600;
 }
 
-@container (max-width: 660px), (max-height: 500px) {
-  .wb .wb__style {
-    display: inline-flex;
-  }
-  .wb__options:not([data-open='true']) {
-    display: none;
-  }
-  .wb .wb__toolbar {
-    top: 8px;
-    padding: 4px;
-    gap: 1px;
-  }
-  .wb__options {
-    top: 52px;
-  }
-  .wb__coords {
-    display: none;
-  }
-  .wb__actions,
-  .wb__zoom-controls {
-    bottom: 10px;
-    gap: 0;
-    padding: 3px;
-  }
-  .wb__actions { left: 10px; }
-  .wb__zoom-controls { right: 10px; }
-  .wb__toolbar button {
-    min-width: min(30px, 8cqw);
-  }
+.wb {overflow:hidden}
+.wb__toolbar {top:19px;padding:5px;gap:3px;border-radius:14px}
+.wb__toolbar :is(button,summary) {height:36px;min-width:36px;color:var(--ink)}
+.wb .wb__tool-btn[aria-pressed=true],.wb .wb__shapes summary[data-active=true] {background:var(--wash);color:var(--teal)}
+.wb__swatch {display:block;width:18px;height:18px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line)}
+.wb__shapes .desk-menu {right:50%;transform:translateX(50%);width:174px}
+.wb__toolbar,.wb__actions,.wb__zoom-controls,.wb__selection-bar,.wb__options {border-color:var(--line);box-shadow:var(--shadow)}
+.wb__options {top:78px;gap:8px;z-index:9;max-width:96%;flex-wrap:wrap;justify-content:center}
+.wb__options .wb__color {height:22px;min-width:22px}
+.wb__selection-bar {bottom:74px}
+.wb__actions {left:18px;bottom:18px}
+.wb__actions .desk-menu {left:0;right:auto;top:auto;bottom:calc(100% + 10px);width:164px}
+.wb__actions button[title=Clear] {color:var(--danger)}
+.wb__actions button:last-child {padding:7px 10px}
+.wb__zoom-controls {right:18px;bottom:18px}
+.wb__zoom-controls button[title="Fit drawing"] {padding-inline:8px}
+.wb__coords,.wb__coords+span {display:none}
+.wb__error {top:80px;background:var(--panel);width:max-content;max-width:94%}
+.wb__error button {padding:0 5px;text-decoration:underline}
+.wb__hint {position:absolute;inset:0;pointer-events:none;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:var(--muted);font-size:14px}
+.wb__hint strong {font-size:19px;letter-spacing:-.03em;color:var(--ink)}
+.wb__hint svg {color:var(--teal);margin-bottom:6px}
+.wb .wb__canvas:focus-visible {outline-offset:-3px}
+@container(max-width:440px){
+ .wb__toolbar {gap:1px;padding:4px}
+ .wb__toolbar :is(button,summary) {min-width:33px}
+ .wb__actions {left:8px}
+ .wb__zoom-controls {right:8px}
+ .wb__options {gap:7px;padding:5px}
 }
-
-@container (max-width: 380px) {
-  .wb__actions button:last-child {
-    font-size: 0;
-    gap: 0;
-  }
-  .wb__options {
-    gap: 5px;
-  }
+@media(max-width:839px){
+ .wb__toolbar {top:auto;bottom:12px;gap:1px;padding:4px}
+ .wb__toolbar :is(button,summary) {min-width:clamp(32px,10.8vw,44px);height:44px}
+ .wb__shapes .desk-menu {bottom:calc(100% + 9px);top:auto}
+ .wb__options {top:auto;bottom:76px}
+ .wb__actions,.wb__zoom-controls {top:12px;bottom:auto;padding:3px}
+ .wb__actions .desk-menu {bottom:auto;top:calc(100% + 9px)}
+ .wb__selection-bar {bottom:76px}
+ .wb__selection-bar:has(+.wb__options:not([hidden])) {bottom:144px}
+ .wb__toolbar .desk-menu button {height:auto}
+ .wb__toolbar .wb__divider {margin:0}
+}
+@container(max-width:343px){
+ .wb__zoom-controls button:first-of-type {display:none}
+ .wb__toolbar :is(button,summary){min-width:31px}
 }

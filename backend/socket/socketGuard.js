@@ -9,6 +9,7 @@ const { normalizeRoomId, checkRoomAccess } = require('../services/roomPersistenc
 const { isValidRoomId } = require('../middleware/validators');
 
 const BUCKET_LIMITS = {
+  drawingQueue: {max:400,windowMs:5000}, writeQueue: {max:110,windowMs:10000},
   chat:     { max: 20,  windowMs: 10_000 },
   notes:    { max: 30,  windowMs: 10_000 },
   drawing:  { max: 400, windowMs: 5_000 },
@@ -77,3 +78,38 @@ module.exports = {
   consumeSocketRateLimit,
   requireJoinedRoomMember
 };
+
+// Serialize permission decisions and commits together, including asynchronous
+// board flushes. This is separate from the persistence queue used inside saves.
+const changes = new Map();
+function roleFor(room, user) {
+  const id=String(user);
+  if (String(room.createdBy) === id) return 'owner';
+  return room.restricted && !(room.editors || []).includes(id) ? 'viewer' : 'editor';
+}
+function registerChange(socket,event,handler) {
+  socket.on(event,(payload,callback)=>{
+    const ack=typeof callback==='function'?callback:()=>{};
+    const id=normalizeRoomId(typeof payload==='string'?payload:payload?.roomId);
+    if (!isValidRoomId(id)) return ack({ok:false,error:'Invalid room ID'});
+    if (!consumeSocketRateLimit(socket,event==='drawing'?'drawingQueue':'writeQueue'))
+      return ack({ok:false,error:'Rate limit exceeded. Please slow down.'});
+    const prior=changes.get(id)||Promise.resolve();
+    const work=prior.then(async()=>{
+      const check=await requireJoinedRoomMember(socket,id,{verifyDb:false});
+      if (!check.ok || socket.connected===false) return ack({ok:false,error:check.error||'Disconnected'});
+      const {room}=await checkRoomAccess(id,socket.data.userId,'roomId createdBy participants restricted editors expiresAt');
+      if (!room) return ack({ok:false,error:'Room unavailable or expired'});
+      const role=roleFor(room,socket.data.userId);
+      if (role==='viewer' || (['clear-board','set-role'].includes(event) && role!=='owner'))
+        return ack({ok:false,denied:true,error:role==='viewer'?'Viewer access is read only':'Owner permission required'});
+      return handler(payload,ack,room);
+    }).catch(()=>ack({ok:false,error:'Unable to verify or save this change'}))
+      .finally(()=>{if(changes.get(id)===work) changes.delete(id);});
+    changes.set(id,work);
+    return work;
+  });
+}
+module.exports.roleFor=roleFor;
+module.exports.registerChange=registerChange;
+module.exports.pendingChanges=()=>Promise.all([...changes.values()]);

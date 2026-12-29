@@ -8,18 +8,14 @@
 const express = require('express');
 const router  = express.Router();
 const { nanoid } = require('nanoid');
-const { authMiddleware, signGuestToken } = require('../middleware/authMiddleware');
+const { authMiddleware, signGuestToken, verifyToken } = require('../middleware/authMiddleware');
 const { validateDisplayName } = require('../middleware/validators');
 
-function getCookieOptions() {
-  const isProd = process.env.NODE_ENV === 'production';
-  return {
-    httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
-    maxAge: 24 * 60 * 60 * 1000
-  };
-}
+const sessions = require('../services/sessions');
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
 
 function issueGuestSession(req, res, rawName, statusCode = 200) {
   const check = validateDisplayName(rawName);
@@ -31,13 +27,14 @@ function issueGuestSession(req, res, rawName, statusCode = 200) {
   const userId = `guest_${nanoid(12)}`;
   const token = signGuestToken({ userId, username });
 
-  res.cookie('studysync_token', token, getCookieOptions());
+
 
   return res.status(statusCode).json({
     success: true,
     message: 'Session created',
     data: {
       token,
+      expiresAt: verifyToken(token).exp * 1000,
       user: {
         id: userId,
         username
@@ -67,17 +64,19 @@ router.post('/login', (req, res) => {
 });
 
 // ── POST /api/auth/logout ───────────────────────────────────────────────────
-router.post('/logout', (_req, res) => {
-  const opts = getCookieOptions();
-  res.clearCookie('studysync_token', {
-    httpOnly: opts.httpOnly,
-    sameSite: opts.sameSite,
-    secure: opts.secure
-  });
-  return res.status(200).json({
-    success: true,
-    message: 'Logged out successfully'
-  });
+router.post('/logout', authMiddleware, async (req, res) => {
+  try {
+    await sessions.revoke(req.session);
+    res.json({ success: true });
+  } catch (_) {
+    res.status(503).json({ success: false, message: 'Logout failed. Retry when online.' });
+  }
+});
+
+router.post('/ticket', authMiddleware, (req, res) => {
+  if (!req.headers.origin) return res.status(403).json({ success: false });
+  const ticket = sessions.issueTicket(req.session, req.headers.origin);
+  res.json({ success: true, data: { ticket, userId: req.user._id } });
 });
 
 // ── GET /api/auth/me ────────────────────────────────────────────────────────
@@ -86,6 +85,7 @@ router.get('/me', authMiddleware, (req, res) => {
     success: true,
     data: {
       id: req.user._id,
+      expiresAt: req.session.exp * 1000,
       username: req.user.username,
       role: req.user.role
     }

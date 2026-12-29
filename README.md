@@ -23,8 +23,8 @@ StudySync is a full-stack, real-time collaborative platform designed to facilita
    - HTTP-only JWT-based session cookies.
    - Helmet protection headers (custom CSP policies for WebSockets and fonts).
    - Brute force protection via `express-rate-limit` for login/registration endpoints.
-   - Mongoose schemas with password hashing via `bcryptjs`.
-6. **Graceful Failbacks**: Integrated backend capabilities to switch to an in-memory database configuration if MongoDB is unavailable.
+   - Nickname sessions with server-side logout revocation.
+6. **Graceful Failbacks**: Development can use temporary memory mode. Production requires MongoDB.
 
 ---
 
@@ -119,7 +119,6 @@ The application will launch on `http://localhost:3000` and communicate with the 
 
 ## 🔒 Security Practices & SDLC
 
-- **Secure Session Handshake**: Real-time Socket.io handshakes parse cookies directly to validate JWT credentials before establishing a connection.
-- **DDoS Mitigation**: Limits auth endpoint requests (e.g., maximum 100 requests per 15 minutes) and general endpoints to 1000 requests per 15 minutes.
-- **Input Sanitization**: Rejects paths containing dangerous characters and escapes credentials.
-- **Data Protection**: Transmits auth credentials only via httpOnly cookies.
+- **Session** — The frontend gateway keeps the guest session in a first-party HttpOnly cookie and forwards authenticated REST calls to Node. JavaScript receives only a short-lived single-use socket ticket for the direct WebSocket handshake.
+- **Deployment** — Use the Vercel function and persistent backend settings in [DEPLOYMENT.md](DEPLOYMENT.md). The React build alone cannot handle the session gateway.
+- **Development** — Open http://localhost:3000 with npm start. Use the same hostname throughout. Backend tests require mongod and frontend gateway tests use node --test tests/gateway.test.js.

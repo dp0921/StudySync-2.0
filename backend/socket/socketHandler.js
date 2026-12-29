@@ -19,6 +19,7 @@ const {
 
 // In-memory active socket presence — Maps roomId → Set of { socketId, userName }
 const rooms = new Map();
+const { bindSession, authorId } = require('../services/sessions');
 
 function getRoom(roomId) {
   if (!rooms.has(roomId)) rooms.set(roomId, new Set());
@@ -31,6 +32,8 @@ function getParticipantList(roomSet) {
 
 function socketHandler(io) {
   io.on('connection', (socket) => {
+    bindSession(socket, socket.data.session);
+    if (!socket.connected) return;
     socket.data.authorizedRooms = new Set();
     console.log(`🔌 Socket connected: ${socket.id} (${socket.data.username})`);
 
@@ -72,6 +75,7 @@ function socketHandler(io) {
             handleLeave(socket, io, socket.data.roomId, userName);
           }
 
+          if (!socket.connected) return;
           socket.join(roomId);
           socket.data.authorizedRooms.add(roomId);
 
@@ -79,20 +83,22 @@ function socketHandler(io) {
           if (socket.data.participant) {
             roomSet.delete(socket.data.participant);
           }
-          const participant = { socketId: socket.id, userName };
+          const ownAuthorId = authorId(roomId, socket.data.userId);
+          const participant = { socketId: socket.id, userName, authorId: ownAuthorId };
           roomSet.add(participant);
 
           socket.data.roomId = roomId;
           socket.data.participant = participant;
 
           const participants = getParticipantList(roomSet);
-          socket.emit('join-success', { roomId, participants });
+          socket.emit('join-success', { roomId, participants, ownAuthorId });
           socket.to(roomId).emit('user-joined', {
             userName,
             participantCount: participants.length
           });
           io.to(roomId).emit('participants-update', participants);
-          ack?.({ ok: true, roomId, participants });
+          ack?.({ ok: true, roomId, participants, ownAuthorId });
+          require('./collaboration').publish(io,roomId).catch(()=>{});
         } catch (err) {
           const message = err instanceof PersistenceUnavailableError
             ? err.message
@@ -147,6 +153,7 @@ function socketHandler(io) {
     });
 
     // ── Delegate feature events to sub-handlers ───────────────────────────
+    require('./collaboration').attach(io,socket);
     chatHandler(io, socket);
     notesHandler(io, socket);
     whiteboardHandler(io, socket);

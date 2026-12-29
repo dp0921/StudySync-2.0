@@ -1,8 +1,9 @@
 /**
  * StudySync — MarkdownPreview.js
- * XSS-safe React Markdown renderer for Eraser-style technical docs.
+ * XSS-safe React Markdown renderer for shared study notes.
  */
 import React from 'react';
+import { reference } from './studyExport';
 
 function renderInline(text) {
   if (!text) return null;
@@ -35,11 +36,23 @@ function renderInline(text) {
   return parts;
 }
 
-export default function MarkdownPreview({ content }) {
+function FigureLink({figure,open}) {
+  const ref=React.useRef(null);
+  React.useEffect(()=>{
+    if (figure?.bounds) figure.paint(ref.current);
+  },[figure]);
+  if (!figure?.bounds) return <p role="status">Figure unavailable in this room</p>;
+  return <button className="fig-link" onClick={e=>open(figure.id,e.currentTarget)}>
+    <span>View on canvas ↗</span><strong>{figure.title}</strong>
+    <canvas aria-hidden="true" ref={ref} width="960" height="320"/>
+  </button>;
+}
+
+export default function MarkdownPreview({ openMap, content, figures=[], openFigure, roomId }) {
   if (!content || !content.trim()) {
     return (
       <div className="md-preview md-preview--empty">
-        <p>Nothing written yet. Switch to Write or Split to author Markdown notes.</p>
+        <p>Nothing written yet. Choose Write to start your notes.</p>
       </div>
     );
   }
@@ -47,11 +60,19 @@ export default function MarkdownPreview({ content }) {
   const lines = content.split(/\r?\n/);
   const blocks = [];
   let i = 0;
+  let links = 0;
   let key = 0;
 
   while (i < lines.length) {
     const line = lines[i];
 
+    const link=reference.exec(line.trim());
+    if (link) {
+      const f=++links<=32 && link[1]===roomId?.toUpperCase() && figures.find(item=>item.id===link[2]);
+      blocks.push(<FigureLink key={key++} figure={f} open={openFigure}/>);
+      i++;
+      continue;
+    }
     // Fenced code block
     if (line.trim().startsWith('```')) {
       const lang = line.trim().slice(3).trim();
@@ -61,6 +82,7 @@ export default function MarkdownPreview({ content }) {
         codeLines.push(lines[i]);
         i++;
       }
+      const concept=lang==='concept-map' && lines[i]?.trim()==='```';
       i++; // skip closing fence
       blocks.push(
         <pre key={key++} className="md-pre">
@@ -68,6 +90,8 @@ export default function MarkdownPreview({ content }) {
           <code>{codeLines.join('\n')}</code>
         </pre>
       );
+      if (concept && openMap) blocks.push(<button className="map-fence" key={key++}
+        onClick={()=>openMap(codeLines.join('\n'))}>Preview concept map</button>);
       continue;
     }
 
@@ -147,7 +171,7 @@ export default function MarkdownPreview({ content }) {
     const paraLines = [];
     while (
       i < lines.length &&
-      lines[i].trim() &&
+      lines[i].trim() && !reference.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('```') &&
       !/^(#{1,3})\s+/.test(lines[i]) &&
       !lines[i].trim().startsWith('> ') &&

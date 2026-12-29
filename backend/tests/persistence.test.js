@@ -100,7 +100,7 @@ function startBackend({ port, mongoUri, nodeEnv = 'test' }) {
   const env = {
     PORT: String(port),
     NODE_ENV: nodeEnv,
-    SKIP_DOTENV: '1',
+    SKIP_DOTENV: '1', AI_MAPS:'mock',
     MONGO_URI: mongoUri,
     FRONTEND_URL: 'http://localhost:3000',
     JWT_SECRET: 'test_only_secret_key',
@@ -424,16 +424,19 @@ test('5. undo removes full stroke group and clear persists across restart', asyn
   const clientA = await connectSocket(baseUrl, 'SynthUserA');
   await emitAck(clientA, 'join-room', { roomId });
 
-  const undoDiag = await emitAck(clientA, 'undo-stroke', roomId);
-  assert.equal(undoDiag.ok, true);
-  assert.equal(undoDiag.changed, true);
-  assert.equal(undoDiag.strokes.length, 7);
-  assert.equal(undoDiag.strokes.some((s) => s.strokeId === 'diag-1'), false);
-
-  await emitAck(clientA, 'undo-stroke', roomId);
-  const undoRect = await emitAck(clientA, 'undo-stroke', roomId);
-  assert.equal(undoRect.strokes.length, 5);
-
+  // The last three groups belong to B. A must not erase those.
+  const clientB=await connectSocket(baseUrl,'SynthUserB');
+  await emitAck(clientB,'join-room',{roomId});
+  const own=await emitAck(clientA,'undo-stroke',roomId);
+  assert.equal(own.strokes.length,4);
+  assert.ok(own.strokes.every(s=>s.strokeId!=='pen-group-1'));
+  assert.equal((await emitAck(clientA,'undo-stroke',roomId)).changed,false);
+  const diag=await emitAck(clientB,'undo-stroke',roomId);
+  assert.equal(diag.strokes.length,2);
+  assert.ok(diag.strokes.every(s=>s.strokeId!=='diag-1'));
+  await emitAck(clientB,'undo-stroke',roomId);
+  await emitAck(clientB,'undo-stroke',roomId);
+  clientB.disconnect();
   const undoPen = await emitAck(clientA, 'undo-stroke', roomId);
   assert.equal(undoPen.strokes.length, 0);
 
@@ -559,6 +562,340 @@ test('6b. move-stroke and delete-stroke persist across reconnects', async () => 
   clientA.disconnect();
 });
 
+test('6c. segment receipts survive duplicate delivery and clear', async () => {
+  const client = await connectSocket(baseUrl, 'SynthUserA');
+  try {
+    await emitAck(client, 'join-room', {roomId});
+    const mark = {roomId, strokeId:'retry-group', segmentId:'segment-retry-01',
+      x0:1, y0:1, x1:2, y1:2, type:'pen'};
+    async function draw(data) {
+      assert.equal((await emitAck(client,'drawing',data)).ok,true);
+    }
+    const end = () => emitAck(client, 'stroke-end', {roomId});
+    const read = async () => (await emitAck(client,'get-whiteboard-state',roomId))
+      .strokes.filter(s => s.strokeId === mark.strokeId);
+    await draw(mark);
+    const first = await end();
+    await draw(mark);
+    assert.equal((await end()).version, first.version);
+    assert.equal((await read()).length, 1);
+    await draw(mark);
+    await draw({...mark, segmentId:'segment-retry-02'});
+    assert.equal((await end()).ok,true);
+    assert.equal((await read()).length,2);
+    await draw({...mark, segmentId:'segment-retry-03'});
+    assert.equal((await emitAck(client, 'clear-board',roomId)).ok,true);
+    await draw(mark);
+    assert.equal((await end()).ok,true);
+    assert.equal((await read()).length,0);
+  } finally {
+    client.disconnect();
+  }
+});
+
+test('6d. figure CAS, member movement, undo, anchored edges, room isolation and recovery', async () => {
+  const a=await connectSocket(baseUrl,'SynthUserA');
+  const b=await connectSocket(baseUrl,'SynthUserB');
+  let fresh;
+  async function snapshot(client) {
+    const pending=waitForEvent(client,'figure-state');
+    assert.ok((await emitAck(client,'get-whiteboard-state',roomId)).ok);
+    return pending;
+  }
+  try {
+    for(const c of [a,b]) assert.ok((await emitAck(c,'join-room',{roomId})).ok);
+    let state=await snapshot(a);
+    const op=(action,data={},client=a)=>emitAck(client,'figure-edit',{roomId,action,base:state.version,...data});
+    const edit=async (action,data)=>{
+      const r=await op(action,data);
+      assert.ok(r.ok,r.error);
+      state=await snapshot(a);
+      return state.figures.at(-1);
+    };
+    assert.equal(state.figures.length,0);
+    assert.equal((await op('create',{members:['foreign'],title:'Missing'})).ok,false);
+    const figure=await edit('create',{members:[],title:'Source',x:20,y:30});
+    const id=figure.id;
+    const target=await edit('add',{id,title:'Target'});
+    const [node,to]=target.nodes.map(n=>n.id);
+    const linked=await edit('connect',{id,node,to});
+    const moved=await edit('move',{id,node,dx:15,dy:32});
+    assert.equal(moved.nodes[0].y0,62);
+    assert.deepEqual(moved.edges,linked.edges);
+    assert.deepEqual(await edit('undo'),linked);
+    const races=await Promise.all([op('rename',{id,title:'A'}),op('rename',{id,title:'B'},b)]);
+    assert.equal(races.filter(r=>r.ok).length,1);
+    assert.match(races.find(r=>!r.ok).error,/changed/);
+    state=await snapshot(a);
+    const other=(await apiRequest(baseUrl,'/api/create',{method:'POST',username:'SynthUserA',body:{subject:'Test',topic:'Other'}})).data.data.roomId;
+    assert.equal((await op('rename',{id,roomId:other,title:'No'})).ok,false);
+    assert.equal((await emitAck(a,'update-notes',{roomId,notes:'[[figure:'+other+':'+id+']]',baseVersion:0})).error,'Use up to 32 figure links from this room only.');
+    fresh=await connectSocket(baseUrl,'SynthUserA');
+    await emitAck(fresh,'join-room',{roomId});
+    assert.deepEqual((await snapshot(fresh)).figures,state.figures);
+    for (const strokeId of ['one','two']) {
+      assert.ok((await emitAck(a,'drawing',{roomId,strokeId,type:'pen',x0:5,y0:5,x1:15,y1:18})).ok);
+    }
+    const raw=await edit('create',{title:'Pair',members:['one','two']});
+    assert.equal((await edit('move',{id:raw.id,dx:10,dy:5})).bounds.x0,15);
+    assert.deepEqual(await edit('undo'),raw);
+    assert.ok((await emitAck(a,'clear-board',roomId)).ok);
+    assert.deepEqual((await snapshot(a)).figures,[]);
+  } finally {
+    a.disconnect(); b.disconnect(); fresh?.disconnect();
+  }
+});
+
+test('6e. live role enforcement, authored undo, figure doubts, orphans and expiry', async () => {
+  const sockets=[];
+  const creator='GroupOwner';
+  const id=(await apiRequest(baseUrl,'/api/create',{method:'POST',username:creator,
+    body:{subject:'Biology',topic:'Flow'}})).data.data.roomId;
+  async function join(name) {
+    if (name!==creator) assert.equal((await apiRequest(baseUrl,'/api/join/'+id,{method:'POST',username:name})).status,200);
+    const s=await connectSocket(baseUrl,name);
+    sockets.push(s);
+    s.actor=(await emitAck(s,'join-room',{roomId:id})).ownAuthorId;
+    return s;
+  }
+  const send=(s,event,data={})=>emitAck(s,event,{roomId:id,...data});
+  const draw=(s,strokeId)=>send(s,'drawing',{strokeId,authorId:'forged',type:'pen',x0:1,y0:1,x1:8,y1:8});
+  const role=(s,target,value)=>send(s,'set-role',{member:target.actor,role:value});
+  async function state(s) {
+    return emitAck(s,'get-collaboration',id);
+  }
+  try {
+    const a=await join(creator),b=await join('FirstEditor'),c=await join('SecondEditor'),v=await join('Reader');
+    assert.ok((await draw(v,'initial')).ok);
+    assert.ok((await role(a,v,'viewer')).ok);
+    assert.ok((await role(b,v,'editor')).denied);
+    assert.ok(!(await role(a,a,'viewer')).ok);
+    for (const event of ['drawing','update-notes','figure-edit','stroke-end','move-stroke','update-stroke',
+      'undo-stroke','delete-stroke','clear-board','send-message','typing-start','typing-stop','doubt-change','set-role']) {
+      assert.equal((await send(v,event,{role:'owner'})).denied,true,event);
+    }
+    assert.ok((await send(b,'clear-board')).denied);
+    const late=await join('LateGuest');
+    assert.ok((await draw(late,'late')).denied);
+    const again=await join('Reader');
+    assert.ok((await draw(again,'reconnect')).denied);
+    assert.ok((await role(a,v,'editor')).ok);
+    assert.ok((await draw(again,'restored')).ok);
+    assert.ok((await role(a,v,'viewer')).ok);
+    assert.ok((await draw(again,'secondTab')).denied);
+    assert.ok((await draw(b,'mine')).ok);
+    assert.ok((await draw(c,'peer')).ok);
+    const u=await send(b,'undo-stroke');
+    assert.equal(u.strokes.some(s=>s.strokeId==='mine'),false);
+    assert.equal(u.strokes.find(s=>s.strokeId==='peer').authorId,c.actor);
+    assert.ok((await send(b,'move-stroke',{strokeId:'peer',dx:11,dy:0})).changed);
+    assert.equal((await send(c,'undo-stroke')).changed,false);
+    const first=waitForEvent(b,'figure-state');
+    assert.ok((await send(b,'figure-edit',{base:0,action:'create',title:'Cycle',members:[],x:1,y:1})).ok);
+    const f=(await first).figures[0];
+    assert.ok(!(await send(c,'figure-edit',{base:1,action:'undo'})).ok);
+    assert.ok(!(await send(c,'doubt-change',{action:'ask',figureId:'missing',text:'Wrong room'})).ok);
+    assert.ok((await send(b,'doubt-change',{action:'ask',figureId:f.id,text:'Why?'})).ok);
+    const thread=(await state(v)).doubts[0].id;
+    assert.ok((await send(c,'doubt-change',{action:'reply',thread,text:'Energy.'})).ok);
+    assert.ok((await send(b,'doubt-change',{action:'resolve',thread,resolved:true})).ok);
+    assert.ok(!(await send(c,'doubt-change',{action:'reply',thread,text:'Late'})).ok);
+    assert.ok((await send(b,'figure-edit',{action:'remove',id:f.id,base:1})).ok);
+    const restored=(await state(await join('Reader'))).doubts[0];
+    assert.ok(restored.orphan && restored.resolved);
+    assert.equal(restored.messages.length,2);
+    assert.deepEqual((await send(v,'get-chat-history')).messages,[]);
+    await mongoose.connect(mongoUri);
+    await Room.updateOne({roomId:id},{$set:{expiresAt:new Date(Date.now()-10000)}});
+    await mongoose.connection.close();
+    assert.equal((await role(a,v,'editor')).ok,false);
+    assert.equal((await send(b,'doubt-change',{action:'resolve',thread,resolved:false})).ok,false);
+    assert.equal((await draw(b,'expired')).ok,false);
+  } finally {for (const s of sockets) s.disconnect();}
+});
+
+test('6f. bounded map grammar, cycle layout, round trips and diagnostics',()=>{
+  const {parse,serialize,sourceFor,preview}=require('../services/conceptMap');
+  const source='map Food web\na = Sun\nb = ઘાસ\nc = Rabbit\nd = Fox\na -> b\nb -> c\nc -> a';
+  const parsed=parse(source);
+  assert.deepEqual(parse(serialize(parsed)),parsed);
+  const make=()=>preview({},{base:0,source}).figure;
+  const f=make();
+  assert.deepEqual(parse(sourceFor(f)),parsed);
+  const coords=x=>x.nodes.map(n=>[n.x0,n.y0]);
+  assert.deepEqual(coords(f),coords(make()));
+  assert.ok(coords(f).flat().every(Number.isFinite));
+  assert.equal(new Set(coords(f).map(String)).size,4);
+  for (const [src,problem] of [
+    ['map Test\na = Hello\na = Two',/Line 3 .*Duplicate/],
+    ['map Test\na = Hello\na -> z',/Line 3 .*Unknown/],
+    ['map Test\na = Hello\na -> a',/Line 3/],
+    [source+'\na -> b',/Duplicate relationship/],
+    ['map Test\na = <script>alert(1)<\/script>',/Line 2/],
+    ['map Test\na = https://example.invalid',/Line 2/],
+    ['map Test\na = ![image](file)',/Line 2/],
+    ['map Test\na = document.write(5)',/Line 2/],
+    ['map Test\na = **bold**',/Line 2/],
+    ['map Test\na = '+ 'ક'.repeat(3000),/8 KiB/],
+    ['map Test\n'+'\n'.repeat(96),/Line 97/],
+    ['map Test\n'+Array.from({length:25},(_,i)=>'n'+i+' = A').join('\n'),/Line 26/]
+  ]) assert.throws(()=>parse(src),problem);
+});
+
+test('6g. map preview barriers, author checks, regeneration, undo and reload',async()=>{
+  const sockets=[];
+  const id=(await apiRequest(baseUrl,'/api/create',{method:'POST',username:'MapOwner',
+    body:{subject:'Ecology',topic:'Connections'}})).data.data.roomId;
+  async function join(name) {
+    if (name!=='MapOwner') await apiRequest(baseUrl,'/api/join/'+id,{method:'POST',username:name});
+    const s=await connectSocket(baseUrl,name);
+    sockets.push(s);
+    s.actor=(await emitAck(s,'join-room',{roomId:id})).ownAuthorId;
+    return s;
+  }
+  const send=(s,event,data)=>emitAck(s,event,{roomId:id,...data});
+  const apply=(s,r)=>send(s,'figure-edit',{action:'concept',ticket:r.ticket,base:r.base,prepared:{concept:true,title:'Untrusted'}});
+  const read=async s=>{
+    const state=waitForEvent(s,'figure-state');
+    const result=await emitAck(s,'get-whiteboard-state',id);
+    return {...await state,marks:result.strokes};
+  };
+  try {
+    const a=await join('MapOwner'),b=await join('MapEditor');
+    const source='map Cycle\na = Water\nb = Vapour\na -> b\nb -> a';
+    const preview=(s,base,text=source,target)=>send(s,'preview-concept',{base,source:text,target});
+    assert.ok((await send(a,'drawing',{strokeId:'sketch',type:'pen',x0:5,x1:20,y0:5,y1:20})).ok);
+    const before=await read(a);
+    assert.equal((await preview(a,0,source+'\na = Again')).ok,false);
+    assert.equal((await apply(a,{ticket:'fake',base:0})).ok,false);
+    const draft=await preview(a,0);
+    assert.ok(draft.ok);
+    assert.equal((await apply(b,draft)).ok,false);
+    assert.deepEqual(await read(a),before);
+    assert.ok((await apply(a,draft)).ok);
+    assert.equal((await apply(a,draft)).ok,false);
+    const f=(await read(a)).figures[0];
+    assert.equal(f.title,'Cycle');
+    const old=await preview(a,1,source,f.id);
+    assert.ok((await send(b,'figure-edit',{base:1,action:'move',id:f.id,node:f.nodes[0].id,dx:30,dy:20})).ok);
+    assert.equal((await apply(a,old)).ok,false);
+    const moved=(await read(a)).figures[0];
+    const revision=await preview(a,2,source.replace('Water','Liquid water')+'\nc = Rain\nb -> c',f.id);
+    assert.ok((await apply(a,revision)).ok);
+    const after=await read(await join('MapOwner'));
+    assert.deepEqual(after.marks,before.marks);
+    const updated=after.figures[0];
+    assert.equal(updated.id,f.id);
+    assert.equal(updated.nodes[0].id,f.nodes[0].id);
+    assert.equal(updated.nodes[0].x0,f.nodes[0].x0+30);
+    assert.equal(updated.nodes[0].y0,f.nodes[0].y0+20);
+    assert.equal(updated.nodes[0].label,'Liquid water');
+    assert.deepEqual(updated.edges.slice(0,2),f.edges);
+    assert.ok((await send(a,'figure-edit',{action:'undo',base:3})).ok);
+    assert.deepEqual((await read(a)).figures[0],moved);
+    const pending=await preview(b,4);
+    assert.ok((await send(a,'set-role',{role:'viewer',member:b.actor})).ok);
+    assert.ok((await apply(b,pending)).denied);
+    assert.ok((await preview(b,4)).denied);
+    assert.equal((await read(a)).version,4);
+  } finally {for(const s of sockets) s.disconnect();}
+});
+
+test('6h. generation authorisation, source boundaries and replay',async()=>{
+  const sockets=[];
+  const id=(await apiRequest(baseUrl,'/api/create',{method:'POST',username:'GenOwner',
+    body:{subject:'Ecology',topic:'Connections'}})).data.data.roomId;
+  async function join(name) {
+    if (name!=='GenOwner') await apiRequest(baseUrl,'/api/join/'+id,{method:'POST',username:name});
+    const s=await connectSocket(baseUrl,name);
+    sockets.push(s);
+    s.actor=(await emitAck(s,'join-room',{roomId:id})).ownAuthorId;
+    return s;
+  }
+  const send=(s,event,data)=>emitAck(s,event,{roomId:id,...data});
+  const apply=(s,r)=>send(s,'figure-edit',{action:'concept',ticket:r.ticket,base:r.base,prepared:{concept:true,title:'Untrusted'}});
+  const read=async s=>{
+    const state=waitForEvent(s,'figure-state');
+    const result=await emitAck(s,'get-whiteboard-state',id);
+    return {...await state,marks:result.strokes};
+  };
+  try {
+    const a=await join('GenOwner'),b=await join('GenEditor');
+    const text='Sunlight Grass Rabbit Fox';
+    const notes='Before '+text+' After';
+    const update=(notes,baseVersion)=>send(a,'update-notes',{notes,baseVersion});
+    assert.ok((await update(notes,0)).ok);
+    const path='/api/ai/generate';
+    const data={roomId:id,start:7,end:7+text.length,text,base:0,version:1,provider:'mock',consent:true};
+    const post=(extra={},username='GenEditor')=>apiRequest(baseUrl,path,{method:'POST',username,body:{...data,...extra}});
+    assert.equal((await fetch(baseUrl+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,401);
+    assert.equal((await post({},'Outside')).status,403);
+    assert.equal((await post({consent:false})).status,400);
+    for (const bad of [{start:6},{end:999},{version:0},{text:'Injected'},{text:notes,start:0,end:notes.length}])
+      assert.equal((await post(bad)).status,409);
+    const first=(await post()).data.data;
+    assert.deepEqual(first.anchors.map(x=>x.label),text.split(' '));
+    const preview=(s,{source,grant})=>send(s,'preview-concept',{source,grant,base:0});
+    assert.equal((await preview(a,first)).ok,false);
+    const other=(await apiRequest(baseUrl,'/api/create',{method:'POST',username:'GenEditor',
+      body:{subject:'Math',topic:'Numbers'}})).data.data.roomId;
+    const outsider=await connectSocket(baseUrl,'GenEditor');sockets.push(outsider);
+    await emitAck(outsider,'join-room',{roomId:other});
+    assert.equal((await emitAck(outsider,'preview-concept',{roomId:other,base:0,source:first.source,grant:first.grant})).ok,false);
+    const draft=await preview(b,first);
+    assert.ok(draft.ok);
+    const role=role=>send(a,'set-role',{role,member:b.actor});
+    assert.ok((await role('viewer')).ok);
+    assert.ok((await apply(b,draft)).denied);
+    assert.equal((await post()).status,403);
+    assert.ok((await role('editor')).ok);
+    assert.ok((await update(notes+'!',1)).ok);
+    assert.equal((await apply(b,draft)).ok,false);
+    assert.equal((await read(a)).version,0);
+    const fresh=(await post({version:2})).data.data;
+    const pending=await preview(b,fresh);
+    assert.ok((await apply(b,pending)).ok);
+    assert.equal((await apply(b,pending)).ok,false);
+    assert.equal((await preview(b,fresh)).ok,false);
+    const f=(await read(await join('GenEditor'))).figures[0];
+    assert.equal(f.title,'Study concepts');
+    assert.ok((await send(b,'figure-edit',{base:1,action:'move',id:f.id,node:f.nodes[0].id,dx:20,dy:20})).ok);
+    assert.equal((await read(a)).figures[0].nodes[0].x0,f.nodes[0].x0+20);
+    assert.ok((await send(b,'figure-edit',{action:'undo',base:2})).ok);
+    assert.deepEqual((await read(a)).figures[0],f);
+  } finally {for(const s of sockets) s.disconnect();}
+});
+
+test('persistent Gemini budget survives reconnect and caps concurrent reservations without provider calls',async()=>{
+  const previous=process.env.MONGO_URI;
+  const storage=process.env.STORAGE_MODE;
+  process.env.MONGO_URI=mongoUri;
+  process.env.STORAGE_MODE='mongodb';
+  const budget=require('../services/generation');
+  try {
+    await mongoose.connect(mongoUri);
+    for(let i=0;i<3;i++){
+      assert.ok(await budget.reserve('student','gemini'));
+      budget.release('student');
+    }
+    await mongoose.connection.close();
+    await mongoose.connect(mongoUri);
+    assert.equal(await budget.reserve('student','gemini'),false);
+    for(let i=0;i<16;i++){
+      assert.ok(await budget.reserve('guest'+i,'gemini'));
+      budget.release('guest'+i);
+    }
+    const pair=await Promise.all(['x','y'].map(u=>budget.reserve(u,'gemini')));
+    assert.equal(pair.filter(Boolean).length,1);
+    assert.equal(await budget.reserve('another','gemini'),false);
+  } finally {
+    for(const u of ['student','x','y'])budget.release(u);
+    await mongoose.connection.close();
+    if(previous===undefined) delete process.env.MONGO_URI; else process.env.MONGO_URI=previous;
+    if(storage===undefined) delete process.env.STORAGE_MODE; else process.env.STORAGE_MODE=storage;
+  }
+});
+
 test('7. database failure returns explicit errors and never reports unsaved edits as saved', async () => {
   const clientA = await connectSocket(baseUrl, 'SynthUserA');
   const joinOk = await emitAck(clientA, 'join-room', { roomId });
@@ -597,4 +934,16 @@ test('7. database failure returns explicit errors and never reports unsaved edit
   assert.equal(drawOutage.ok, false);
 
   clientA.disconnect();
+});
+
+test('figure budgets and legacy projection', () => {
+  const {edit,project}=require('../services/figures');
+  const room={whiteboardStrokes:[{strokeId:'old',type:'card-client',x0:0,y0:5,x1:80,y1:70}]};
+  const req={action:'create',base:0,members:['old'],title:'Legacy'};
+  const created=edit(room,req);
+  assert.equal(project(created.figures,room.whiteboardStrokes)[0].bounds.x1,80);
+  assert.equal(room.whiteboardStrokes[0].type,'card-client');
+  assert.throws(()=>edit(room,{...req,members:Array(129).fill('old')}),/Limit/);
+  assert.throws(()=>edit({...room,figures:Array(32).fill(created.figures[0])},req),/Limit/);
+  assert.throws(()=>edit({...room,figures:[{...created.figures[0],members:[],nodes:Array(512).fill({label:'字'.repeat(80),id:'long synthetic label for budget test'})}]},req),/storage full/);
 });

@@ -1,5 +1,7 @@
 {
+  "git": { "deploymentEnabled": { "studysync-phase-0-7": false } },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/auth", "destination": "/index.html" },
+    { "source": "/room/:id", "destination": "/index.html" }
   ]
 }

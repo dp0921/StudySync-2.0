@@ -1,147 +1,29 @@
-/**
- * StudySync — api.js
- * CO5: Async/await, ES6+ modules (CO1)
- * CO3: Consuming the Express REST API with Bearer JWT session auth
- */
 import axios from 'axios';
 
-const BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
-
-const api = axios.create({
-  baseURL: BASE,
-  timeout: 8000,
-  headers: {
-    'Content-Type': 'application/json',
-    'Bypass-Tunnel-Reminder': 'true'
-  },
-  withCredentials: true
-});
-
-export function getStoredToken() {
-  const direct = localStorage.getItem('studysync_token');
-  if (direct) return direct;
-  const userJson = localStorage.getItem('studysync_user');
-  if (userJson) {
-    try {
-      return JSON.parse(userJson)?.token || null;
-    } catch (_) {
-      return null;
-    }
-  }
-  return null;
-}
-
-// Inject signed Bearer token on every API request
-api.interceptors.request.use((config) => {
-  const token = getStoredToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
-function buildApiError(err) {
-  const message = err?.response?.data?.message || err?.message || 'Unknown error';
-  const wrapped = new Error(message);
-  wrapped.status = err?.response?.status;
-  wrapped.code = err?.response?.data?.code;
-  return wrapped;
-}
-
-// ══════════════════════════════════════════════════════════════
-// AUTH API
-// ══════════════════════════════════════════════════════════════
-
-/** POST /api/auth/guest */
-export async function createGuestSession(displayName) {
+// All authenticated HTTP requests stay on this origin. The gateway chooses the upstream.
+async function request(route, data, legacy, signal) {
   try {
-    const { data } = await api.post('/auth/guest', { displayName });
-    return data;
+    const response = await axios.post('/api/gateway', { route, data, legacy }, {
+      signal, timeout: 10000, headers: { 'X-StudySync': '1', 'Content-Type': 'application/json' }
+    });
+    return response.data;
   } catch (err) {
-    throw buildApiError(err);
+    const status = err.response?.status;
+    if (status === 401 && route !== '/auth/me') window.dispatchEvent(new Event('session-ended'));
+    const error = new Error(err.response?.data?.message || 'Service unavailable. Please retry.');
+    error.status = status;
+    error.code = err.response?.data?.code;
+    throw error;
   }
 }
 
-/** POST /api/auth/register */
-export async function registerUser({ username, email, password }) {
-  try {
-    const { data } = await api.post('/auth/register', { username, email, password });
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** POST /api/auth/login */
-export async function loginUser({ emailOrUsername, password }) {
-  try {
-    const { data } = await api.post('/auth/login', { emailOrUsername, password });
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** POST /api/auth/logout */
-export async function logoutUser() {
-  try {
-    const { data } = await api.post('/auth/logout');
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** GET /api/auth/me */
-export async function getMe() {
-  try {
-    const { data } = await api.get('/auth/me');
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-// ══════════════════════════════════════════════════════════════
-// ROOM API
-// ══════════════════════════════════════════════════════════════
-
-/** POST /api/create */
-export async function createRoom({ subject, topic }) {
-  try {
-    const { data } = await api.post('/create', { subject, topic });
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** POST /api/join/:roomId */
-export async function joinRoom(roomId) {
-  try {
-    const { data } = await api.post(`/join/${roomId}`);
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** GET /api/:roomId */
-export async function getRoom(roomId) {
-  try {
-    const { data } = await api.get(`/${roomId}`);
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
-
-/** GET /api/my-rooms */
-export async function getMyRooms() {
-  try {
-    const { data } = await api.get('/my-rooms');
-    return data;
-  } catch (err) {
-    throw buildApiError(err);
-  }
-}
+export const getMapProvider = () => request('/ai/status');
+export const generateMap = (data,signal) => request('/ai/generate',data,undefined,signal);
+export const createGuestSession = displayName => request('/auth/guest', { displayName });
+export const logoutUser = () => request('/auth/logout');
+export const getMe = legacy => request('/auth/me', undefined, legacy);
+export const getSocketTicket = () => request('/auth/ticket');
+export const createRoom = ({ subject, topic }) => request('/create', { subject, topic });
+export const joinRoom = roomId => request('/join/' + roomId);
+export const getRoom = roomId => request('/' + roomId);
+export const getMyRooms = () => request('/my-rooms');
