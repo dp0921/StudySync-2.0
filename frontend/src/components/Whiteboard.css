@@ -3,6 +3,7 @@
   height: 100%;
   position: relative;
   container-type: size;
+  overscroll-behavior: none;
   background-color: var(--canvas-bg);
   --canvas-bg: var(--board);
   --canvas-dot: var(--dot);

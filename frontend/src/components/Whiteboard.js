@@ -147,6 +147,9 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
   const lastPos            = useRef({ x: 0, y: 0 });
   const allStrokes         = useRef([]);
   const currentStrokeIdRef = useRef(null);
+  const gestureStateRef    = useRef(null);
+  const touchPointersRef   = useRef(new Map());
+  const pinchRef           = useRef(null);
 
   const [color, setColor]               = useState(PRESET_COLORS[1]);
   const [brushSize, setBrushSize]       = useState(3);
@@ -172,6 +175,49 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
   isDarkRef.current       = isDark;
   hoveredRef.current      = hoveredStrokeId;
   selectedRef.current     = selectedStrokeId;
+
+  const zoomAt = useCallback((nextScale, anchorX, anchorY) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale));
+    const prevScale = scaleRef.current;
+    if (clamped === prevScale) return;
+    const ratio = clamped / prevScale;
+    const prevPan = panRef.current;
+    const nextPan = {
+      x: anchorX - (anchorX - prevPan.x) * ratio,
+      y: anchorY - (anchorY - prevPan.y) * ratio
+    };
+    scaleRef.current = clamped;
+    panRef.current = nextPan;
+    setScale(clamped);
+    setPan(nextPan);
+  }, []);
+
+  const panBy = useCallback((dx, dy) => {
+    const prevPan = panRef.current;
+    const nextPan = { x: prevPan.x + dx, y: prevPan.y + dy };
+    panRef.current = nextPan;
+    setPan(nextPan);
+  }, []);
+
+  const zoomIn = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    zoomAt(scaleRef.current + ZOOM_STEP, c.clientWidth / 2, c.clientHeight / 2);
+  }, [zoomAt]);
+
+  const zoomOut = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    zoomAt(scaleRef.current - ZOOM_STEP, c.clientWidth / 2, c.clientHeight / 2);
+  }, [zoomAt]);
+
+  const resetView = useCallback(() => {
+    const nextPan = { x: 0, y: 0 };
+    scaleRef.current = 1;
+    panRef.current = nextPan;
+    setScale(1);
+    setPan(nextPan);
+  }, []);
 
   const drawSingleStroke = useCallback((ctx, s, dark=isDarkRef.current) => {
     ctx.save();
@@ -558,8 +604,111 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
   }, [socket, roomId]);
 
   useEffect(() => {
+    const el = wbRef.current;
+    if (!el || !visible) return;
+
+    const getAnchor = (e) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return { x: 0, y: 0 };
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Number.isFinite(e.clientX) ? e.clientX - rect.left : rect.width / 2,
+        y: Number.isFinite(e.clientY) ? e.clientY - rect.top : rect.height / 2
+      };
+    };
+
+    const normalizeDelta = (value, deltaMode) => {
+      if (deltaMode === 1) return value * 16;
+      if (deltaMode === 2) return value * 400;
+      return value;
+    };
+
+    // Non-passive wheel listener is required so trackpad pinch (ctrlKey) and
+    // two-finger horizontal pan do not trigger browser page zoom or history swipe.
+    const onWheel = (e) => {
+      const targetEl = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (targetEl?.closest('dialog')) return;
+
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (gestureStateRef.current) return;
+        const dy = normalizeDelta(e.deltaY, e.deltaMode);
+        if (!dy) return;
+        const anchor = getAnchor(e);
+        const factor = Math.exp(-dy * 0.008);
+        zoomAt(scaleRef.current * factor, anchor.x, anchor.y);
+        return;
+      }
+
+      if (targetEl?.closest('.fig-panel, .desk-menu, .wb__figma-text')) return;
+      e.preventDefault();
+      const dx = normalizeDelta(e.deltaX, e.deltaMode);
+      const dy = normalizeDelta(e.deltaY, e.deltaMode);
+      if (dx || dy) panBy(-dx, -dy);
+    };
+
+    // WebKit/Safari trackpad pinch fires gesture* events instead of ctrlKey wheel events.
+    const onGestureStart = (e) => {
+      const targetEl = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (targetEl?.closest('dialog')) return;
+      e.preventDefault();
+      gestureStateRef.current = { lastScale: e.scale || 1 };
+    };
+
+    const onGestureChange = (e) => {
+      const targetEl = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (targetEl?.closest('dialog')) return;
+      e.preventDefault();
+      const eventScale = e.scale || 1;
+      const prevEventScale = gestureStateRef.current?.lastScale || 1;
+      gestureStateRef.current = { lastScale: eventScale };
+      if (!prevEventScale || !eventScale) return;
+      const anchor = getAnchor(e);
+      zoomAt(scaleRef.current * (eventScale / prevEventScale), anchor.x, anchor.y);
+    };
+
+    const onGestureEnd = (e) => {
+      e.preventDefault();
+      gestureStateRef.current = null;
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('gesturestart', onGestureStart, { passive: false });
+    el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    el.addEventListener('gestureend', onGestureEnd, { passive: false });
+
+    return () => {
+      gestureStateRef.current = null;
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
+    };
+  }, [visible, zoomAt, panBy]);
+
+  useEffect(() => {
     const onKeyDown = (e) => {
-      if (!visible || locked || document.activeElement !== canvasRef.current) return;
+      if (!visible || document.activeElement !== canvasRef.current) return;
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          zoomIn();
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          zoomOut();
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          resetView();
+          return;
+        }
+      }
+
+      if (locked) return;
 
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
@@ -610,7 +759,7 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [handleDeleteSelected, visible, locked]);
+  }, [handleDeleteSelected, visible, locked, zoomIn, zoomOut, resetView]);
 
   // Auto-focus and auto-size Figma text window
   useEffect(() => {
@@ -1016,54 +1165,6 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
     }
   }
 
-  function handleWheel(e) {
-    e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
-      const rect = canvasRef.current.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-      const factor = Math.exp(-e.deltaY * 0.006);
-      const newScale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor));
-      if (newScale === scale) return;
-      const r = newScale / scale;
-      setScale(newScale);
-      setPan({ x: mouseX - (mouseX - pan.x) * r, y: mouseY - (mouseY - pan.y) * r });
-      return;
-    }
-
-    setPan((p) => ({
-      x: p.x - e.deltaX,
-      y: p.y - e.deltaY
-    }));
-  }
-
-  function zoomIn() {
-    const ns = Math.min(MAX_ZOOM, scale + ZOOM_STEP);
-    const c = canvasRef.current;
-    if (!c) return;
-    const cx = c.clientWidth / 2;
-    const cy = c.clientHeight / 2;
-    const r = ns / scale;
-    setPan((p) => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
-    setScale(ns);
-  }
-
-  function zoomOut() {
-    const ns = Math.max(MIN_ZOOM, scale - ZOOM_STEP);
-    const c = canvasRef.current;
-    if (!c) return;
-    const cx = c.clientWidth / 2;
-    const cy = c.clientHeight / 2;
-    const r = ns / scale;
-    setPan((p) => ({ x: cx - (cx - p.x) * r, y: cy - (cy - p.y) * r }));
-    setScale(ns);
-  }
-
-  function resetView() {
-    setScale(1);
-    setPan({ x: 0, y: 0 });
-  }
-
   function handleExport() {
     paintBoard(allStrokes.current,pan,scale,null);
     const link = document.createElement('a');
@@ -1089,11 +1190,14 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
       MIN_ZOOM,
       Math.min(1.2, (width - 80) / (right - left || 1), (height - 160) / (bottom - top || 1))
     );
-    setScale(zoom);
-    setPan({
+    const nextPan = {
       x: (width - (left + right) * zoom) / 2,
       y: (height - (top + bottom) * zoom) / 2 + 12
-    });
+    };
+    scaleRef.current = zoom;
+    panRef.current = nextPan;
+    setScale(zoom);
+    setPan(nextPan);
   }
 
   function insert(marks) {
@@ -1512,14 +1616,77 @@ export default function Whiteboard({ mapEditor, showMap, owner, viewer, actor, s
           onContextMenu={(e) => e.preventDefault()}
           onDoubleClick={locked ? undefined : handleDoubleClick}
           onPointerDown={(event) => {
-            if (!event.isPrimary || !loaded || expired) return;
+            if (!loaded || expired) return;
+            if (event.pointerType === 'touch') {
+              touchPointersRef.current.set(event.pointerId, getPos(event));
+              if (touchPointersRef.current.size === 2) {
+                if (drawing.current && !hasStrokeSegments.current) {
+                  drawing.current = false;
+                  currentStrokeIdRef.current = null;
+                  setCurrentShape(null);
+                } else if (drawing.current) {
+                  drawing.current = false;
+                  outbox.flush();
+                  hasStrokeSegments.current = false;
+                  currentStrokeIdRef.current = null;
+                }
+                if (panOverride.current) {
+                  panOverride.current = false;
+                  setIsPanning(false);
+                }
+                const pts = Array.from(touchPointersRef.current.values());
+                pinchRef.current = {
+                  dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+                  midX: (pts[0].x + pts[1].x) / 2,
+                  midY: (pts[0].y + pts[1].y) / 2
+                };
+                return;
+              }
+              if (touchPointersRef.current.size > 2) return;
+            }
+            if (!event.isPrimary) return;
             event.currentTarget.focus({preventScroll:true});
             event.currentTarget.setPointerCapture(event.pointerId);
             onMouseDown(event);
           }}
-          onPointerMove={(event) => event.isPrimary && onMouseMove(event)}
-          onLostPointerCapture={onMouseUp}
-          onWheel={handleWheel}
+          onPointerMove={(event) => {
+            if (event.pointerType === 'touch' && touchPointersRef.current.has(event.pointerId)) {
+              touchPointersRef.current.set(event.pointerId, getPos(event));
+              if (touchPointersRef.current.size === 2) {
+                const pts = Array.from(touchPointersRef.current.values());
+                const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                const midX = (pts[0].x + pts[1].x) / 2;
+                const midY = (pts[0].y + pts[1].y) / 2;
+                const prev = pinchRef.current;
+                if (prev && prev.dist > 0 && dist > 0) {
+                  panBy(midX - prev.midX, midY - prev.midY);
+                  zoomAt(scaleRef.current * (dist / prev.dist), midX, midY);
+                }
+                pinchRef.current = { dist, midX, midY };
+                return;
+              }
+            }
+            if (event.isPrimary) onMouseMove(event);
+          }}
+          onPointerUp={(event) => {
+            if (event.pointerType === 'touch') {
+              touchPointersRef.current.delete(event.pointerId);
+              if (touchPointersRef.current.size < 2) pinchRef.current = null;
+            }
+          }}
+          onPointerCancel={(event) => {
+            if (event.pointerType === 'touch') {
+              touchPointersRef.current.delete(event.pointerId);
+              if (touchPointersRef.current.size < 2) pinchRef.current = null;
+            }
+          }}
+          onLostPointerCapture={(event) => {
+            if (event.pointerType === 'touch') {
+              touchPointersRef.current.delete(event.pointerId);
+              if (touchPointersRef.current.size < 2) pinchRef.current = null;
+            }
+            onMouseUp();
+          }}
         />
       </div>
     </div>
