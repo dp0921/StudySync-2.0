@@ -373,7 +373,7 @@ async function updateRoomNotes({ roomId, notes, baseVersion }) {
           $set: { notes: nextText },
           $inc: { notesVersion: 1 }
         },
-        { new: true, select: 'notes notesVersion' }
+        { returnDocument: 'after', select: 'notes notesVersion' }
       ).lean();
 
       if (updated) {
@@ -454,7 +454,7 @@ async function appendWhiteboardStrokes({ roomId, strokes }) {
             segmentReceipts: { $each: pending }
           },
           $inc: { whiteboardVersion: 1 }
-        }, { new: true, select: 'whiteboardVersion' }
+        }, { returnDocument: 'after', select: 'whiteboardVersion' }
       ).lean();
       if (updated) return { ok: true, count: pending.length, version: updated.whiteboardVersion };
       const room = await Room.findOne(activeRoomFilter(id)).select('+segmentReceipts whiteboardVersion').lean();
@@ -547,7 +547,7 @@ async function moveWhiteboardStrokeGroup({ roomId, strokeId, dx, dy, actor }) {
         $set: { whiteboardStrokes: next },
         $inc: { whiteboardVersion: 1 }
       },
-      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+      { returnDocument: 'after', select: 'whiteboardStrokes whiteboardVersion' }
     ).lean();
     if (!updated) {
       return { ok: false, notFound: true, error: 'Room not found or expired' };
@@ -622,7 +622,7 @@ async function updateWhiteboardStrokeGroup({ roomId, strokeId, strokes, actor })
         $set: { whiteboardStrokes: next },
         $inc: { whiteboardVersion: 1 }
       },
-      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+      { returnDocument: 'after', select: 'whiteboardStrokes whiteboardVersion' }
     ).lean();
     if (!updated) {
       return { ok: false, notFound: true, error: 'Room not found or expired' };
@@ -667,7 +667,7 @@ async function deleteWhiteboardStrokeGroup({ roomId, strokeId }) {
         $pull: { whiteboardStrokes: { strokeId: sid } },
         $inc: { whiteboardVersion: 1 }
       },
-      { new: true, select: 'whiteboardStrokes whiteboardVersion' }
+      { returnDocument: 'after', select: 'whiteboardStrokes whiteboardVersion' }
     ).lean();
     if (!updated) {
       return { ok: false, notFound: true, error: 'Room not found or expired' };
@@ -709,7 +709,7 @@ async function clearWhiteboard(roomId) {
         $set: { whiteboardStrokes: [], figures: [], figureUndo:null },
         $inc: { whiteboardVersion: 1, figureVersion: 1 }
       },
-      { new: true, select: 'whiteboardVersion' }
+      { returnDocument: 'after', select: 'whiteboardVersion' }
     ).lean();
 
     if (!updated) {
@@ -750,7 +750,7 @@ async function appendChatMessage({ roomId, message, maxHistory = MAX_CHAT_HISTOR
           }
         }
       },
-      { new: true, select: '_id' }
+      { returnDocument: 'after', select: '_id' }
     ).lean();
 
     if (!updated) {

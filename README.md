@@ -75,7 +75,7 @@ StudySync is a full-stack, real-time collaborative platform designed to facilita
 ## 🚀 Setup & Installation
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) (v16+ recommended)
+- [Node.js](https://nodejs.org/) (24 LTS recommended, minimum 20.19)
 - [MongoDB](https://www.mongodb.com/) (Local server or MongoDB Atlas cluster URI)
 
 ### Backend Setup
@@ -85,7 +85,7 @@ StudySync is a full-stack, real-time collaborative platform designed to facilita
    ```
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Create a `.env` file in the `backend/` directory:
    ```env
@@ -106,7 +106,7 @@ StudySync is a full-stack, real-time collaborative platform designed to facilita
    ```
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Start the React development server:
    ```bash

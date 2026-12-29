@@ -377,3 +377,26 @@ test('same nickname has distinct authors and one guest has different IDs in diff
     assert.notEqual(x.ownAuthorId,z.ownAuthorId);
   } finally { first.disconnect(); second.disconnect(); }
 });
+
+test('public health headers and server-selected room identity, expiry and typed fields', async () => {
+  const health=await fetch(baseUrl+'/api/health');
+  assert.equal(health.headers.get('x-content-type-options'),'nosniff');
+  assert.match(health.headers.get('cache-control'),/no-store/);
+  assert.ok(health.headers.get('content-security-policy'));
+  assert.ok(health.headers.get('strict-transport-security'));
+  const session=(await issueGuest(baseUrl,'ReviewGuest')).data.data;
+  const headers={'Content-Type':'application/json',Authorization:'Bearer '+session.token};
+  const create=body=>fetch(baseUrl+'/api/create',{method:'POST',headers,body:JSON.stringify(body)});
+  assert.equal((await create({subject:{unexpected:true},topic:'Study'})).status,400);
+  const start=Date.now();
+  const response=await create({subject:'Maps',topic:'Study',roomId:'CUSTOMCODE',createdBy:'other',
+    expiresAt:new Date(0),creatorName:'Other',role:'owner',notes:'ignored'});
+  assert.equal(response.status,201);
+  const {data}=await response.json();
+  assert.equal(data.creatorName,'ReviewGuest');
+  assert.notEqual(data.roomId,'CUSTOMCODE');
+  assert.ok(Math.abs(Date.parse(data.expiresAt)-start-86400000)<5000);
+  const bad=await fetch(baseUrl+'/api/create',{method:'POST',headers,body:'{"privateMarker"'});
+  assert.equal(bad.status,400);
+  assert.doesNotMatch(await bad.text(),/privateMarker/);
+});

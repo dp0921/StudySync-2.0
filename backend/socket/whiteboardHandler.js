@@ -515,6 +515,7 @@ function whiteboardHandler(io, socket) {
           ack?.(res);
           return;
         }
+        console.info(JSON.stringify({event:'board-clear',actorRole:'owner',at:new Date().toISOString()}));
         io.to(check.roomId).emit('board-cleared');
         await publish(io,check.roomId);
         io.to(check.roomId).emit('figure-state',await figureState(check.roomId));

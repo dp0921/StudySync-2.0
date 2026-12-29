@@ -35,7 +35,6 @@ function socketHandler(io) {
     bindSession(socket, socket.data.session);
     if (!socket.connected) return;
     socket.data.authorizedRooms = new Set();
-    console.log(`🔌 Socket connected: ${socket.id} (${socket.data.username})`);
 
     // ── JOIN ROOM (Membership enforced against DB) ────────────────────────
     socket.on('join-room', (payload, ack) => {

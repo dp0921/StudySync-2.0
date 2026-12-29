@@ -49,3 +49,17 @@ test('the gateway keeps the signed session out of JSON and clears it after logou
   assert.equal(calls[1].options.redirect,'error');
   assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
 });
+
+test('fixed destinations, HTTPS configuration and deployment safeguards',async t=>{
+  const config=require('../vercel.json');
+  assert.equal(config.git.deploymentEnabled['studysync-phase-0-7'],false);
+  assert.ok(config.headers[0].headers.some(h=>h.key==='Content-Security-Policy' && h.value.includes("frame-ancestors 'none'")));
+  const upstream=t.mock.method(global,'fetch',async()=>{throw Error('unexpected upstream');});
+  assert.equal((await request('https://example.invalid/')).statusCode,400);
+  const api=process.env.REACT_APP_API_URL;
+  try {
+    process.env.REACT_APP_API_URL='http://example.invalid/api';
+    assert.equal((await request('/auth/guest')).statusCode,503);
+  } finally {process.env.REACT_APP_API_URL=api;}
+  assert.equal(upstream.mock.calls.length,0);
+});
